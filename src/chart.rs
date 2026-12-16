@@ -75,6 +75,8 @@ impl std::error::Error for ChartError {}
 
 #[derive(Debug)]
 pub(crate) struct Trans {
+    /// The index of the first state written after this transition.
+    pub before: usize,
     pub event: Option<String>,
     pub cond: Option<Expr>,
     pub label: Option<String>,
@@ -164,6 +166,7 @@ impl Chart {
             histories: Vec::new(),
             transitions: Vec::new(),
             initial: Trans {
+                before: 0,
                 event: None,
                 cond: None,
                 label: None,
@@ -178,11 +181,21 @@ impl Chart {
             invokes: s.invokes,
         });
         pending.push((s.initial, s.initial_content, s.transitions));
+        // Transitions are stored by ascending slot. Each slot becomes the index of the
+        // state that is written next.
+        let mut placed = 0;
         for (position, child) in s.children.into_iter().enumerate() {
+            while pending[i].2.get(placed).is_some_and(|t| t.slot == position) {
+                pending[i].2[placed].slot = self.nodes.len();
+                placed += 1;
+            }
             let history = matches!(child.kind, Kind::ShallowHistory | Kind::DeepHistory);
             let c = self.add(child, Some(i), position, pending)?;
             let node = &mut self.nodes[i];
             if history { &mut node.histories } else { &mut node.children }.push(c);
+        }
+        for t in &mut pending[i].2[placed..] {
+            t.slot = self.nodes.len();
         }
         self.nodes[i].end = self.nodes.len();
         Ok(i)
@@ -214,6 +227,7 @@ impl Chart {
             .into_iter()
             .map(|t| {
                 Ok(Trans {
+                    before: t.slot,
                     event: t.event,
                     cond: t.cond,
                     label: t.label,

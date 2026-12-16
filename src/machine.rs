@@ -5,6 +5,7 @@
 //! Internally a [`Run`] mirrors the imperative pseudocode of the W3C
 //! recommendation: <https://www.w3.org/TR/scxml/#AlgorithmforSCXMLInterpretation>
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -685,7 +686,12 @@ impl<'a> Run<'a> {
             return;
         }
         self.exit_states(enabled);
-        for e in enabled {
+        // States selected these transitions in their own order, but the content runs in
+        // document order (W3C 3.13). Of two transitions written before the same state,
+        // the deeper one comes first.
+        let mut in_order = enabled.to_vec();
+        in_order.sort_by_key(|e| (e.t.before, Reverse(e.source)));
+        for e in in_order {
             self.run_items(&e.t.content);
         }
         self.enter_states(enabled);

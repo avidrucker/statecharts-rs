@@ -172,6 +172,41 @@ fn endless_charts_are_reported_and_change_nothing() {
     assert!(s.in_state("ok"));
 }
 
+// ---- Order ------------------------------------------------------------------
+
+/// The order in which the content of transitions on `e` runs.
+fn content_order(p: State) -> Vec<String> {
+    let chart = statechart().child(p).build().unwrap();
+    let (mut s, log) = logged(chart, &ManualClock::new());
+    s.send("e").unwrap();
+    let order = log.borrow().clone();
+    order
+}
+
+#[test]
+fn transition_content_runs_in_document_order() {
+    let ancestor = || on("e").run(note("ancestor"));
+    let region = |id: &str| state(id).transition(on("e").run(note(id)));
+    // r1 selects its own transition before r2 selects the ancestor's.
+    assert_eq!(
+        content_order(parallel("p").transition(ancestor()).child(region("r1")).child(state("r2"))),
+        ["ancestor", "r1"]
+    );
+    // A transition counts where it is written, also between children.
+    assert_eq!(
+        content_order(parallel("p").child(region("r1")).transition(ancestor()).child(state("r2"))),
+        ["r1", "ancestor"]
+    );
+    assert_eq!(
+        content_order(parallel("p").child(state("r1")).transition(ancestor()).child(region("r2"))),
+        ["ancestor", "r2"]
+    );
+    assert_eq!(
+        content_order(parallel("p").child(state("r1")).child(region("r2")).transition(ancestor())),
+        ["r2", "ancestor"]
+    );
+}
+
 // ---- Data ------------------------------------------------------------------
 
 #[test]

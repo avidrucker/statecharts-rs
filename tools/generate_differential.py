@@ -112,16 +112,19 @@ def render(node, states, histories):
         )
     out.append(f"<onentry>{trace('+' + node.id)}</onentry>")
     out.append(f"<onexit>{trace('-' + node.id)}</onexit>")
+    parts = [render(c, states, histories) for c in node.children]
     if node.kind != "final":
+        # Transitions may be written before, between or after the child states.
         for i in range(rnd.choice([0, 1, 1, 2, 3])):
-            out.append(transition(node, states, histories, i))
+            at = 0 if rnd.random() < 0.6 else rnd.randint(0, len(parts))
+            parts.insert(at, transition(node, states, histories, i))
     for hid, kind in node.histories:
         options = below if kind == "deep" else node.children
         out.append(
             f'<history id="{hid}" type="{kind}"><transition target="{rnd.choice(options).id}">'
             f"{trace(hid + '.default')}</transition></history>"
         )
-    out.extend(render(c, states, histories) for c in node.children)
+    out.extend(parts)
     out.append(f"</{node.kind}>")
     return "".join(out)
 

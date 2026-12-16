@@ -72,7 +72,8 @@ cargo run --example run_scxml -- examples/traffic_light.scxml
   by hand from the original library.
 - **Random charts:** `tools/generate_differential.py` builds random charts and records how
   `statecharts-py` runs them. This engine must match every configuration and the order of
-  every entry, exit and transition action. 80 recorded charts run with `cargo test`.
+  every entry, exit and transition action. 80 recorded charts run with `cargo test`. The
+  original Clojure engine was run on the same 80 charts and gives the same results.
 
 ## Differences from the Clojure library
 

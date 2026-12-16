@@ -735,3 +735,26 @@ fn diagrams() {
     assert!(dot.contains("subgraph cluster_1"));
     assert!(dot.contains("s5 -> s6 [label=\"x [a < b]\"];"), "{dot}");
 }
+
+// ---- Executable content ----------------------------------------------------
+
+/// W3C 4.6 leaves the base to the data model; ECMAScript (B.2) and Rust count from 0.
+#[test]
+fn foreach_index_counts_from_zero() {
+    let body = script(|c| {
+        let mut seen = c.get("seen").unwrap().as_array().unwrap().clone();
+        seen.push(json!([c.get("i"), c.get("item")]));
+        Op::assign("seen", seen)
+    });
+    let chart = statechart()
+        .child(state("a").data("seen", json!([])).on_entry(Action::Foreach {
+            array: json!(["x", "y", "z"]).into(),
+            item: "item".into(),
+            index: Some("i".into()),
+            content: vec![body],
+        }))
+        .build()
+        .unwrap();
+    let (s, _) = logged(Machine::new(chart), &ManualClock::new());
+    assert_eq!(s.data()["seen"], json!([[0, "x"], [1, "y"], [2, "z"]]));
+}

@@ -213,6 +213,60 @@ fn content_order(p: State) -> Vec<String> {
     order
 }
 
+/// The state reached when an ancestor and a region both act on `e`. The ancestor's
+/// transition is written first or last.
+fn reached(
+    ancestor: Action,
+    region: Action,
+    ancestor_first: bool,
+    exits: [Transition; 2],
+) -> &'static str {
+    let on_ancestor = on("e").run(ancestor);
+    let r1 = state("r1").transition(on("e").run(region));
+    let mut p = parallel("p");
+    p = if ancestor_first {
+        p.transition(on_ancestor).child(r1).child(state("r2"))
+    } else {
+        p.child(r1).transition(on_ancestor).child(state("r2"))
+    };
+    for t in exits {
+        p = p.transition(t);
+    }
+    let chart =
+        statechart().data("x", 3).child(p).child(state("A")).child(state("B")).build().unwrap();
+    let mut s = Session::start(chart).unwrap();
+    s.send("e").unwrap();
+    ["A", "B"].into_iter().find(|id| s.in_state(id)).expect("neither A nor B was reached")
+}
+
+#[test]
+fn the_order_of_content_can_decide_which_state_is_reached() {
+    // Both raise an event, and the one handled first wins.
+    let by_event = |first| {
+        reached(
+            raise("from-ancestor"),
+            raise("from-region"),
+            first,
+            [on("from-ancestor").target("A"), on("from-region").target("B")],
+        )
+    };
+    assert_eq!((by_event(true), by_event(false)), ("A", "B"));
+    // Both write x, and an eventless guard reads it: 3 * 2 + 1 = 7, (3 + 1) * 2 = 8.
+    let x = |c: &Context<'_>| c.get_i64("x").unwrap();
+    let by_data = |first| {
+        reached(
+            assign("x", expr(move |c| x(c) * 2)),
+            assign("x", expr(move |c| x(c) + 1)),
+            first,
+            [
+                eventless().target("A").when(move |c| x(c) == 7),
+                eventless().target("B").when(move |c| x(c) == 8),
+            ],
+        )
+    };
+    assert_eq!((by_data(true), by_data(false)), ("A", "B"));
+}
+
 #[test]
 fn transition_content_runs_in_document_order() {
     let ancestor = || on("e").run(note("ancestor"));

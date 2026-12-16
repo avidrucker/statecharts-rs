@@ -32,9 +32,22 @@ fn observe(m: &WorkingMemory, seen: &mut usize) -> Expected {
 
 #[test]
 fn same_behavior_as_the_python_port() {
-    let path = std::env::var("DIFFERENTIAL_CASES").unwrap_or_else(|_| {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/differential.json").into()
-    });
+    compare(&std::env::var("DIFFERENTIAL_CASES").unwrap_or_else(|_| fixture("differential.json")));
+}
+
+/// Charts in which the order of transition content decides which states are reached.
+/// Each one ended in a different state in `statecharts-py` while it ran that content in
+/// selection order, so this fails if the order is wrong even where no trace is compared.
+#[test]
+fn same_states_where_the_order_of_content_matters() {
+    compare(&fixture("order_sensitive.json"));
+}
+
+fn fixture(name: &str) -> String {
+    format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn compare(path: &str) {
     let cases: Vec<Case> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let mut failures = Vec::new();
     for (i, case) in cases.iter().enumerate() {

@@ -601,7 +601,11 @@ impl<'a> Run<'a> {
     }
 
     fn guard(&mut self, t: &Trans) -> bool {
-        let Some(cond) = &t.cond else { return true };
+        t.cond.as_ref().is_none_or(|c| self.holds(c))
+    }
+
+    /// A condition that fails counts as false and raises an error (W3C 5.9.1).
+    fn holds(&mut self, cond: &Expr) -> bool {
         match self.eval(cond) {
             Ok(v) => self.machine.execution_model.truthy(&v),
             Err(e) => {
@@ -1017,14 +1021,7 @@ impl<'a> Run<'a> {
             },
             Action::If(branches) => {
                 for (cond, content) in branches {
-                    let taken = match cond {
-                        None => true,
-                        Some(c) => {
-                            let v = self.eval(c)?;
-                            self.machine.execution_model.truthy(&v)
-                        }
-                    };
-                    if taken {
+                    if cond.as_ref().is_none_or(|c| self.holds(c)) {
                         return Ok(self.run_items(content));
                     }
                 }

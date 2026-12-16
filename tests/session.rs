@@ -172,6 +172,36 @@ fn endless_charts_are_reported_and_change_nothing() {
     assert!(s.in_state("ok"));
 }
 
+#[test]
+fn a_failing_if_condition_counts_as_false() {
+    let failing = || try_expr(|_| Err::<bool, _>("no".into()));
+    let cases = [
+        (vec![(Some(failing()), vec![note("then")])], vec!["after", "error"]),
+        (
+            vec![(Some(failing()), vec![note("then")]), (None, vec![note("else")])],
+            vec!["else", "after", "error"],
+        ),
+        (
+            vec![
+                (Some(failing()), vec![note("then")]),
+                (Some(true.into()), vec![note("elseif")]),
+                (None, vec![note("else")]),
+            ],
+            vec!["elseif", "after", "error"],
+        ),
+        // An error inside the branch is different: it aborts the block.
+        (vec![(None, vec![boom(), note("rest of branch")])], vec!["error"]),
+    ];
+    for (branches, expected) in cases {
+        let chart = statechart()
+            .child(state("a").on_entry([Action::If(branches), note("after")]))
+            .transition(on("error.execution").run(note("error")))
+            .build()
+            .unwrap();
+        assert_eq!(*logged(chart, &ManualClock::new()).1.borrow(), expected);
+    }
+}
+
 // ---- Order ------------------------------------------------------------------
 
 /// The order in which the content of transitions on `e` runs.

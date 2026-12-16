@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" name="light">
+  <datamodel><data id="cycles" expr="0"/></datamodel>
+  <state id="red">
+    <onentry><log label="light" expr="'red'"/><send event="next" delay="300ms"/></onentry>
+    <transition event="next" cond="cycles &lt; 2" target="green"/>
+    <transition event="next" target="off"/>
+  </state>
+  <state id="green">
+    <onentry><log label="light" expr="'green'"/><send event="next" delay="300ms"/></onentry>
+    <transition event="next" target="yellow"/>
+  </state>
+  <state id="yellow">
+    <onentry><log label="light" expr="'yellow'"/><send event="next" delay="100ms"/></onentry>
+    <transition event="next" target="red"><assign location="cycles" expr="cycles + 1"/></transition>
+  </state>
+  <final id="off"/>
+</scxml>

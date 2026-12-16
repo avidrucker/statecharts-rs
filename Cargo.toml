@@ -1,0 +1,28 @@
+[package]
+name = "statecharts-rs"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "W3C SCXML statecharts as plain Rust data: a port of fulcrologic/statecharts"
+license = "MIT"
+repository = "https://github.com/avidrucker/statecharts-rs"
+keywords = ["statechart", "state-machine", "scxml", "fsm"]
+categories = ["algorithms", "data-structures"]
+exclude = ["tests/w3c/cases", "tests/fixtures"]
+
+[lib]
+name = "statecharts"
+
+[features]
+default = ["scxml"]
+# SCXML XML loader plus the ECMAScript-subset expression evaluator.
+scxml = ["dep:roxmltree"]
+
+[dependencies]
+roxmltree = { version = "0.21", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"

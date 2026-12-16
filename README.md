@@ -1,0 +1,101 @@
+# statecharts (Rust)
+
+W3C SCXML statecharts as plain Rust data. This is a port of Tony Kay's Clojure library
+[`fulcrologic/statecharts`](https://github.com/fulcrologic/statecharts), and a sibling of
+[`statecharts-py`](https://github.com/avidrucker/statecharts-py).
+
+```rust
+use statecharts::{on, state, statechart, Op, Session};
+
+let chart = statechart()
+    .data("n", 0)
+    .child(state("idle").on("start", "working"))
+    .child(
+        state("working")
+            .handle("inc", |c| Op::assign("n", c.get_i64("n").unwrap_or(0) + 1))
+            .transition(on("done").target("idle").when(|c| c.get_i64("n") > Some(1))),
+    )
+    .build()?;
+
+let mut s = Session::start(chart)?;
+s.send("start")?.send("inc")?.send("inc")?.send("done")?;
+assert!(s.in_state("idle"));
+```
+
+The crate is not on crates.io. Depend on it through git:
+
+```toml
+[dependencies]
+statecharts = { package = "statecharts-rs", git = "https://github.com/avidrucker/statecharts-rs" }
+```
+
+## What it does
+
+- Compound, parallel, final and history states, guards, eventless and internal transitions
+- Executable content: scripts, `assign`, `raise`, `send`, `cancel`, `log`, `if`, `foreach`
+- Delayed events, with a manual clock for tests
+- Child charts through `invoke`, plus work that the host runs (HTTP calls, threads and so on)
+- Sessions that can be stored as JSON and resumed, including live child charts and timers
+- An SCXML loader with a subset of ECMAScript for expressions
+- Mermaid and Graphviz output
+
+## How it fits together
+
+`Machine::step` is a pure function. It takes working memory and an event, and returns new
+memory plus a list of `Effect`s such as "queue this event in 5 seconds". `Session` wraps it
+with a queue and a clock.
+
+| To change | Implement or use |
+|---|---|
+| How data is stored and validated | `DataModel` |
+| How source text is evaluated | `ExecutionModel` |
+| How events are queued | `EventQueue` |
+| Where time comes from | `Clock` |
+| Everything outside the algorithm | `Machine::step` and your own effect handling |
+
+There is no async runtime. In an event loop, sleep until `Session::next_due` and then call
+`Session::tick`.
+
+## Examples
+
+```sh
+cargo run --example payment_flow       # retries, a timeout, a diagram
+cargo run --example survive_restart    # store a session as JSON and resume it
+cargo run --example run_scxml -- examples/traffic_light.scxml
+```
+
+## Tests
+
+- **W3C suite:** 158 of the 159 mandatory automated ecmascript tests pass. Test 224 fails
+  because its guard is an inline JavaScript function, which the expression subset lacks.
+- **Clojure specs:** history, parallel, internal transition and document order specs, ported
+  by hand from the original library.
+- **Random charts:** `tools/generate_differential.py` builds random charts and records how
+  `statecharts-py` runs them. This engine must match every configuration and the order of
+  every entry, exit and transition action. 80 recorded charts run with `cargo test`.
+
+## Differences from the Clojure library
+
+- An error in executable content skips the rest of its block, as SCXML requires. Call
+  `Machine::continue_after_error` for the Clojure default.
+- `assign` to an undeclared location is an error. Scripts may create new keys.
+- Late data binding, `error.communication`, `_ioprocessors` and inline child charts are
+  supported.
+- A finished session keeps its last configuration, so you can see which final state it reached.
+- Charts are validated when built: unknown targets, impossible target combinations and so on.
+
+Not ported: the Fulcro integration (routing, RAD, UI state), the visual simulator, multiplexed
+invocations, the state-scoped data model, and the async processor.
+
+## Differences from statecharts-py
+
+- Child charts restart when their state is exited and entered again in one step, and an error
+  while starting an invocation reaches the chart.
+- Working memory stays serializable while child charts are running.
+- `done.invoke.*` events carry the child's `done_data`.
+- There is no SQLite or Postgres runtime. Store a `Snapshot`, or implement `EventQueue`.
+
+## License
+
+MIT. The charts in `tests/w3c/cases` come from the W3C SCXML test suite, by way of
+[alexzhornyak/SCXML-tutorial](https://github.com/alexzhornyak/SCXML-tutorial).

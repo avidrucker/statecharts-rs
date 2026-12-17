@@ -561,20 +561,102 @@ fn number(n: f64) -> Result<Value> {
     Ok(n.into())
 }
 
-/// `None` is NaN.
+/// `None` is NaN. The result may be infinite, which counts in a comparison but is an
+/// error as a value.
 fn to_number(v: &Value) -> Option<f64> {
     match v {
-        Value::Null | Value::Array(_) | Value::Object(_) => None,
+        Value::Null | Value::Object(_) => None,
         Value::Bool(b) => Some(f64::from(u8::from(*b))),
         Value::Number(n) => n.as_f64(),
-        Value::String(s) if s.trim().is_empty() => Some(0.0),
-        Value::String(s) => {
-            // Rust also accepts "inf" and "nan".
-            let s = s.trim();
-            (!s.contains(|c: char| c.is_alphabetic() && c != 'e' && c != 'E'))
-                .then(|| s.parse().ok())
-                .flatten()
+        Value::String(s) => text_to_number(s),
+        Value::Array(a) => text_to_number(&join(a, ",")),
+    }
+}
+
+/// All of the text has to be a number, unlike for `parseFloat`.
+fn text_to_number(s: &str) -> Option<f64> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Some(0.0);
+    }
+    let radix = match s.get(..2) {
+        Some("0x" | "0X") => 16,
+        Some("0o" | "0O") => 8,
+        Some("0b" | "0B") => 2,
+        _ => return float_prefix(s).filter(|(_, len)| *len == s.len()).map(|(n, _)| n),
+    };
+    digits_prefix(&s[2..], radix).filter(|(_, len)| *len == s.len() - 2).map(|(n, _)| n)
+}
+
+/// The decimal number at the start of the text, and its length.
+fn float_prefix(s: &str) -> Option<(f64, usize)> {
+    let b = s.as_bytes();
+    let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let sign = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+    if s[sign..].starts_with("Infinity") {
+        let n = if b[0] == b'-' { f64::NEG_INFINITY } else { f64::INFINITY };
+        return Some((n, sign + "Infinity".len()));
+    }
+    let whole = digits(sign);
+    let mut end = sign + whole;
+    let mut fraction = 0;
+    if b.get(end) == Some(&b'.') {
+        fraction = digits(end + 1);
+        if whole + fraction > 0 {
+            end += 1 + fraction;
         }
+    }
+    if whole + fraction == 0 {
+        return None;
+    }
+    if matches!(b.get(end), Some(b'e' | b'E')) {
+        let sign = usize::from(matches!(b.get(end + 1), Some(b'+' | b'-')));
+        let exponent = digits(b.len().min(end + 1 + sign));
+        if exponent > 0 {
+            end += 1 + sign + exponent;
+        }
+    }
+    s[..end].parse().ok().map(|n| (n, end))
+}
+
+/// The whole number at the start of the text, without a sign, and its length.
+fn digits_prefix(s: &str, radix: u32) -> Option<(f64, usize)> {
+    let len = s.chars().take_while(|c| c.is_digit(radix)).count();
+    if radix == 10 {
+        return s[..len].parse().ok().map(|n| (n, len));
+    }
+    let digits = s[..len].chars().filter_map(|c| c.to_digit(radix));
+    let n = digits.fold(0.0, |n, d| n * f64::from(radix) + f64::from(d));
+    (len > 0).then_some((n, len))
+}
+
+fn parse_int(v: &Value, radix: Option<&Value>) -> Option<f64> {
+    let text = to_string(v);
+    let text = text.trim_start();
+    let (negative, text) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let radix = radix.and_then(to_number).map_or(0, |r| r.trunc() as i64);
+    let hex = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"));
+    let (radix, text) = match (radix, hex) {
+        (0 | 16, Some(rest)) => (16, rest),
+        (0, None) => (10, text),
+        (r, _) => (u32::try_from(r).ok().filter(|r| (2..=36).contains(r))?, text),
+    };
+    let (n, _) = digits_prefix(text, radix)?;
+    Some(if negative { -n } else { n })
+}
+
+/// Numbers as JavaScript writes them: digits up to 1e21 and down to 1e-6, else an exponent.
+fn number_to_string(n: &serde_json::Number) -> String {
+    let Some(x) = n.as_f64().filter(|_| n.is_f64()) else { return n.to_string() };
+    let scientific = format!("{x:e}");
+    let Some((digits, exponent)) = scientific.split_once('e') else { return scientific };
+    match exponent.parse::<i32>() {
+        Ok(-6..=20) => x.to_string(),
+        Ok(e) if e > 0 => format!("{digits}e+{e}"),
+        _ => scientific,
     }
 }
 
@@ -584,7 +666,8 @@ fn to_string(v: &Value) -> String {
         Value::String(s) => s.clone(),
         Value::Array(a) => join(a, ","),
         Value::Object(_) => "[object Object]".into(),
-        Value::Bool(_) | Value::Number(_) => v.to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => number_to_string(n),
     }
 }
 
@@ -613,11 +696,15 @@ fn strict_eq(a: &Value, b: &Value) -> bool {
 
 fn loose_eq(a: &Value, b: &Value) -> bool {
     let scalar = |v: &Value| matches!(v, Value::Bool(_) | Value::Number(_) | Value::String(_));
-    let same_type = std::mem::discriminant(a) == std::mem::discriminant(b);
-    if !same_type && scalar(a) && scalar(b) {
-        return matches!((to_number(a), to_number(b)), (Some(x), Some(y)) if x == y);
+    match (a, b) {
+        // An array or object next to a plain value is compared as text.
+        (Value::Array(_) | Value::Object(_), _) if scalar(b) => loose_eq(&to_string(a).into(), b),
+        (_, Value::Array(_) | Value::Object(_)) if scalar(a) => loose_eq(a, &to_string(b).into()),
+        _ if std::mem::discriminant(a) != std::mem::discriminant(b) && scalar(a) && scalar(b) => {
+            matches!((to_number(a), to_number(b)), (Some(x), Some(y)) if x == y)
+        }
+        _ => strict_eq(a, b),
     }
-    strict_eq(a, b)
 }
 
 fn binary(op: BinOp, a: &Value, b: &Value) -> Result<Value> {
@@ -626,8 +713,13 @@ fn binary(op: BinOp, a: &Value, b: &Value) -> Result<Value> {
         _ => Err(format!("{a} and {b} are not both numbers").into()),
     };
     let compare = |f: fn(std::cmp::Ordering) -> bool| {
+        let plain = |v: &Value| match v {
+            Value::Array(_) | Value::Object(_) => to_string(v).into(),
+            v => v.clone(),
+        };
+        let (a, b) = (&plain(a), &plain(b));
         let ord = match (a, b) {
-            (Value::String(x), Value::String(y)) => Some(x.cmp(y)),
+            (Value::String(x), Value::String(y)) => Some(x.encode_utf16().cmp(y.encode_utf16())),
             _ => to_number(a).zip(to_number(b)).and_then(|(x, y)| x.partial_cmp(&y)),
         };
         Ok(ord.is_some_and(f).into())
@@ -778,8 +870,14 @@ fn call(callee: &Ast, args: &[Ast], ctx: &Context<'_>) -> Result<Value> {
             "Boolean" => Ok(truthy(arg).into()),
             "Number" if args.is_empty() => Ok(0.into()),
             "Number" => number(num(arg)?),
-            "parseFloat" => number(num(arg)?),
-            "parseInt" => number(num(arg)?.trunc()),
+            "parseFloat" => match float_prefix(to_string(arg).trim_start()) {
+                Some((n, _)) => number(n),
+                None => Err(format!("parseFloat({arg}) is not a number").into()),
+            },
+            "parseInt" => match parse_int(arg, args.get(1)) {
+                Some(n) => number(n),
+                None => Err(format!("parseInt({arg}) is not a number").into()),
+            },
             _ => Err(format!("{f} is not a function").into()),
         },
         Ast::Member(object, name) => {
@@ -847,12 +945,11 @@ fn string_method(s: &str, name: &str, args: &[Value]) -> Result<Value> {
             None => (-1).into(),
         },
         "concat" => args.iter().fold(s.to_string(), |acc, a| acc + &to_string(a)).into(),
-        "charAt" => s
-            .chars()
-            .nth(args.first().and_then(index).unwrap_or(0))
-            .map(String::from)
-            .unwrap_or_default()
-            .into(),
+        "charAt" => {
+            let at = args.first().and_then(to_number).unwrap_or(0.0).trunc();
+            let found = if at < 0.0 { None } else { s.chars().nth(at as usize) };
+            found.map(String::from).unwrap_or_default().into()
+        }
         "slice" | "substring" => {
             let chars: Vec<char> = s.chars().collect();
             if name == "slice" {

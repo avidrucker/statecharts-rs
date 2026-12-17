@@ -17,12 +17,21 @@ name = "statecharts"
 default = ["scxml"]
 # SCXML XML loader plus the ECMAScript-subset expression evaluator.
 scxml = ["dep:roxmltree"]
+# Sessions in a SQLite file or a Postgres database: see `store::Runtime`.
+sqlite = ["dep:rusqlite"]
+postgres = ["dep:postgres"]
 
 [dependencies]
+postgres = { version = "0.19.12", optional = true }
 roxmltree = { version = "0.21", optional = true }
+rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"], optional = true }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Without this feature, about one number in ten changes a little when it is read back.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+
+[package.metadata.docs.rs]
+all-features = true

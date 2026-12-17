@@ -14,6 +14,17 @@ env:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: statecharts_dev
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-retries 30
+    env:
+      REQUIRE_POSTGRES: "1" # fail, rather than skip, if the database is missing
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
@@ -23,7 +34,11 @@ jobs:
       - run: cargo clippy --all-targets --locked --no-default-features
       - run: cargo test --locked
       - run: cargo test --locked --no-default-features
-      - run: cargo doc --no-deps --locked
+      - run: cargo clippy --all-targets --locked --all-features
+      - run: cargo test --locked --all-features
+      - run: cargo check --locked --no-default-features --features sqlite
+      - run: cargo check --locked --no-default-features --features postgres
+      - run: cargo doc --no-deps --locked --all-features
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -35,4 +50,4 @@ jobs:
       - run: |
           version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
           rustup toolchain install "$version" --profile minimal
-          cargo "+$version" check --locked
+          cargo "+$version" check --locked --all-features

@@ -56,6 +56,25 @@ with a queue and a clock.
 There is no async runtime. In an event loop, sleep until `Session::next_due` and then call
 `Session::tick`.
 
+## Sessions in a database
+
+With the feature `sqlite` or `postgres`, `store::Runtime` keeps sessions, their child charts and
+their timers in a database. Any number of processes may work on it:
+
+```rust,ignore
+let store = SqliteStore::open("orders.db")?; // or PostgresStore::new(client)?
+let mut runtime = Runtime::new(store).chart("order", Machine::new(chart));
+runtime.start("order", StartOptions { session_id: Some("order-1".into()), ..Default::default() })?;
+runtime.send("order-1", "paid")?;
+loop {
+    runtime.tick()?; // deliver what is due
+    std::thread::sleep(Duration::from_millis(200));
+}
+```
+
+A session's events are delivered one at a time and in order. A crash loses nothing and changes
+nothing twice. An event that fails five times moves to `dead_letters`.
+
 ## Examples
 
 ```sh
@@ -94,7 +113,11 @@ invocations, the state-scoped data model, and the async processor.
   while starting an invocation reaches the chart.
 - Working memory stays serializable while child charts are running.
 - `done.invoke.*` events carry the child's `done_data`.
-- There is no SQLite or Postgres runtime. Store a `Snapshot`, or implement `EventQueue`.
+- Stored sessions (`store`) deliver in one transaction on both databases. The Postgres backend
+  there takes a lease instead, so an event can be delivered twice. Rows of one port can't be read
+  by the other: both play the same scenarios (`tests/fixtures/storage_scenarios.json`), and that
+  is what they share.
+- A new session needs a new id, and an event for an unknown session is refused at once.
 
 ## License
 

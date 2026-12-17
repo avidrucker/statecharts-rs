@@ -21,6 +21,10 @@ type Result<T> = std::result::Result<T, ExecError>;
 /// Nesting limit, so hostile input cannot overflow the stack.
 const MAX_DEPTH: usize = 64;
 
+/// Limit for chains such as `a.b.c`, which nest without brackets. It includes what is
+/// nested inside them.
+const MAX_HEIGHT: usize = 100;
+
 /// The [`ExecutionModel`] for the SCXML `ecmascript` data model (a subset).
 #[derive(Debug, Default)]
 pub struct EcmaModel {
@@ -233,10 +237,35 @@ enum Ast {
     Neg(Box<Ast>),
     Plus(Box<Ast>),
     TypeOf(Box<Ast>),
-    Binary(BinOp, Box<Ast>, Box<Ast>),
-    And(Box<Ast>, Box<Ast>),
-    Or(Box<Ast>, Box<Ast>),
+    /// `a + b - c`, applied from left to right. A list, because a tree of a long chain
+    /// would be too deep to walk.
+    Chain(Box<Ast>, Vec<(Link, Ast)>),
     Cond(Box<Ast>, Box<Ast>, Box<Ast>),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Link {
+    And,
+    Or,
+    Op(BinOp),
+}
+
+/// How deep the tree is.
+fn height(ast: &Ast) -> usize {
+    1 + match ast {
+        Ast::Lit(_) | Ast::Ident(_) => 0,
+        Ast::Array(items) => tallest(items),
+        Ast::Object(fields) => tallest(fields.iter().map(|(_, v)| v)),
+        Ast::Member(object, key) => height(object).max(height(key)),
+        Ast::Call(callee, args) => height(callee).max(tallest(args)),
+        Ast::Not(e) | Ast::Neg(e) | Ast::Plus(e) | Ast::TypeOf(e) => height(e),
+        Ast::Chain(first, rest) => height(first).max(tallest(rest.iter().map(|(_, v)| v))),
+        Ast::Cond(a, b, c) => height(a).max(height(b)).max(height(c)),
+    }
+}
+
+fn tallest<'a>(items: impl IntoIterator<Item = &'a Ast>) -> usize {
+    items.into_iter().map(height).max().unwrap_or(0)
 }
 
 struct Statement {
@@ -414,45 +443,38 @@ impl Parser {
     }
 
     fn binary(&mut self, min: u8) -> Result<Ast> {
-        let mut left = self.unary()?;
-        let mut chain = 0;
+        let first = self.unary()?;
+        let mut rest = Vec::new();
         loop {
-            let (level, op) = match self.peek() {
-                Tok::Punct("||") => (1, None),
-                Tok::Punct("&&") => (2, None),
-                Tok::Punct("==") => (3, Some(BinOp::Eq)),
-                Tok::Punct("!=") => (3, Some(BinOp::Ne)),
-                Tok::Punct("===") => (3, Some(BinOp::StrictEq)),
-                Tok::Punct("!==") => (3, Some(BinOp::StrictNe)),
-                Tok::Punct("<") => (4, Some(BinOp::Lt)),
-                Tok::Punct("<=") => (4, Some(BinOp::Le)),
-                Tok::Punct(">") => (4, Some(BinOp::Gt)),
-                Tok::Punct(">=") => (4, Some(BinOp::Ge)),
-                Tok::Ident(w) if w == "in" => (4, Some(BinOp::In)),
-                Tok::Punct("+") => (5, Some(BinOp::Add)),
-                Tok::Punct("-") => (5, Some(BinOp::Sub)),
-                Tok::Punct("*") => (6, Some(BinOp::Mul)),
-                Tok::Punct("/") => (6, Some(BinOp::Div)),
-                Tok::Punct("%") => (6, Some(BinOp::Rem)),
-                _ => return Ok(left),
+            let (level, link) = match self.peek() {
+                Tok::Punct("||") => (1, Link::Or),
+                Tok::Punct("&&") => (2, Link::And),
+                Tok::Punct("==") => (3, Link::Op(BinOp::Eq)),
+                Tok::Punct("!=") => (3, Link::Op(BinOp::Ne)),
+                Tok::Punct("===") => (3, Link::Op(BinOp::StrictEq)),
+                Tok::Punct("!==") => (3, Link::Op(BinOp::StrictNe)),
+                Tok::Punct("<") => (4, Link::Op(BinOp::Lt)),
+                Tok::Punct("<=") => (4, Link::Op(BinOp::Le)),
+                Tok::Punct(">") => (4, Link::Op(BinOp::Gt)),
+                Tok::Punct(">=") => (4, Link::Op(BinOp::Ge)),
+                Tok::Ident(w) if w == "in" => (4, Link::Op(BinOp::In)),
+                Tok::Punct("+") => (5, Link::Op(BinOp::Add)),
+                Tok::Punct("-") => (5, Link::Op(BinOp::Sub)),
+                Tok::Punct("*") => (6, Link::Op(BinOp::Mul)),
+                Tok::Punct("/") => (6, Link::Op(BinOp::Div)),
+                Tok::Punct("%") => (6, Link::Op(BinOp::Rem)),
+                _ => break,
             };
             if level <= min {
-                return Ok(left);
+                break;
             }
-            // A long chain nests to the left, so it needs a limit of its own.
-            chain += 1;
-            if chain > 1000 {
+            if rest.len() == 1000 {
                 return Err("expression is too long".into());
             }
             self.pos += 1;
-            let right = self.nested(|p| p.binary(level))?;
-            let (l, r) = (Box::new(left), Box::new(right));
-            left = match (op, level) {
-                (Some(op), _) => Ast::Binary(op, l, r),
-                (None, 1) => Ast::Or(l, r),
-                (None, _) => Ast::And(l, r),
-            };
+            rest.push((link, self.nested(|p| p.binary(level))?));
         }
+        Ok(if rest.is_empty() { first } else { Ast::Chain(first.into(), rest) })
     }
 
     fn unary(&mut self) -> Result<Ast> {
@@ -473,25 +495,28 @@ impl Parser {
 
     fn postfix(&mut self) -> Result<Ast> {
         let mut e = self.primary()?;
-        let mut chain = 0;
+        let mut tall = height(&e);
         loop {
-            chain += 1;
-            if chain > 1000 {
-                return Err("expression is too long".into());
-            }
             if self.eat(".") {
                 let Tok::Ident(name) = self.next() else {
                     return Err("expected a property name".into());
                 };
                 e = Ast::Member(e.into(), Ast::Lit(name.into()).into());
+                tall += 1;
             } else if self.eat("[") {
                 let key = self.ternary()?;
                 self.expect("]")?;
+                tall = 1 + tall.max(height(&key));
                 e = Ast::Member(e.into(), key.into());
             } else if self.eat("(") {
-                e = Ast::Call(e.into(), self.list(")")?);
+                let args = self.list(")")?;
+                tall = 1 + tall.max(tallest(&args));
+                e = Ast::Call(e.into(), args);
             } else {
                 return Ok(e);
+            }
+            if tall > MAX_HEIGHT {
+                return Err("expression is nested too deeply".into());
             }
         }
     }
@@ -811,22 +836,17 @@ fn eval(ast: &Ast, ctx: &Context<'_>) -> Result<Value> {
             }
             .into()
         }
-        Ast::Binary(op, a, b) => binary(*op, &eval(a, ctx)?, &eval(b, ctx)?)?,
-        Ast::And(a, b) => {
-            let a = eval(a, ctx)?;
-            if truthy(&a) {
-                eval(b, ctx)?
-            } else {
-                a
+        Ast::Chain(first, rest) => {
+            let mut left = eval(first, ctx)?;
+            for (link, right) in rest {
+                left = match link {
+                    Link::And if !truthy(&left) => left,
+                    Link::Or if truthy(&left) => left,
+                    Link::And | Link::Or => eval(right, ctx)?,
+                    Link::Op(op) => binary(*op, &left, &eval(right, ctx)?)?,
+                };
             }
-        }
-        Ast::Or(a, b) => {
-            let a = eval(a, ctx)?;
-            if truthy(&a) {
-                a
-            } else {
-                eval(b, ctx)?
-            }
+            left
         }
         Ast::Cond(c, a, b) => eval(if truthy(&eval(c, ctx)?) { a } else { b }, ctx)?,
     })

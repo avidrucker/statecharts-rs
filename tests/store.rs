@@ -415,6 +415,35 @@ fn workers_may_create_the_tables_at_once<D: Db>(db: &D) {
     });
 }
 
+/// Another process has just created the file and is busy with it for a moment.
+#[cfg(feature = "sqlite")]
+fn open_while_locked(lock: &str) {
+    let file = File::new().unwrap();
+    let other = rusqlite::Connection::open(file.0.join("db")).unwrap();
+    other.execute_batch(&format!("CREATE TABLE other (x); BEGIN {lock}")).unwrap();
+    std::thread::scope(|scope| {
+        let opened = scope.spawn(|| SqliteStore::open(file.0.join("db")).map(drop));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!opened.is_finished(), "it didn't wait: {:?}", opened.join());
+        other.execute_batch("COMMIT").unwrap();
+        opened.join().unwrap().unwrap();
+    });
+}
+
+/// SQLite itself waits for this lock.
+#[cfg(feature = "sqlite")]
+#[test]
+fn control_opening_waits_for_an_exclusive_lock() {
+    open_while_locked("EXCLUSIVE");
+}
+
+/// For this one it doesn't, when the file changes to write-ahead logging.
+#[cfg(feature = "sqlite")]
+#[test]
+fn prove_opening_waits_for_a_write_lock() {
+    open_while_locked("IMMEDIATE");
+}
+
 fn effects_reach_the_host<D: Db>(db: &D) {
     let chart = statechart()
         .child(state("idle").on("go", "busy"))

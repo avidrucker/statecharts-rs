@@ -1,15 +1,20 @@
 //! SQLite, for one machine.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{
+    params, Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior,
+};
 
 use super::{
     from_db, request_json, to_db, Change, DeadLetter, Delivery, Outcome, Result, Store, StoreError,
     StoredSession,
 };
 use crate::machine::SendRequest;
+
+/// How long to wait for another process.
+const WAIT: Duration = Duration::from_secs(10);
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS statechart_sessions (
@@ -58,9 +63,16 @@ impl SqliteStore {
     /// Open or create a database file.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path)?;
-        conn.busy_timeout(Duration::from_secs(10))?;
-        // Readers then don't block the writer. An in-memory database ignores it.
-        conn.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
+        conn.busy_timeout(WAIT)?;
+        let start = Instant::now();
+        // Readers then don't block the writer. This alone doesn't always wait for a lock, so that
+        // workers that open a new file at the same moment would fail.
+        while let Err(e) = conn.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(())) {
+            if e.sqlite_error_code() != Some(ErrorCode::DatabaseBusy) || start.elapsed() > WAIT {
+                return Err(e.into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
         Self::new(conn)
     }
 
@@ -71,8 +83,11 @@ impl SqliteStore {
 
     /// Use a connection of your own. Tables are created if they are missing.
     pub fn new(conn: Connection) -> Result<Self> {
-        conn.execute_batch(SCHEMA)?;
-        Ok(SqliteStore { conn })
+        let mut store = SqliteStore { conn };
+        let tx = store.begin()?;
+        tx.execute_batch(SCHEMA)?;
+        tx.commit()?;
+        Ok(store)
     }
 
     fn begin(&mut self) -> Result<Transaction<'_>> {

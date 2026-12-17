@@ -104,6 +104,12 @@ cargo run --example run_scxml -- examples/traffic_light.scxml
 - A finished session keeps its last configuration, so you can see which final state it reached.
 - Charts are validated when built: unknown targets, impossible target combinations and so on.
 
+## Differences from JavaScript
+
+- `null` and `undefined` are the same value. `NaN` and infinity are errors.
+- The keys of an object are in alphabetical order, also in `Object.keys` and `JSON.stringify`.
+- Text can't be cut in the middle of an emoji. That is an error.
+
 Not ported: the Fulcro integration (routing, RAD, UI state), the visual simulator, multiplexed
 invocations, the state-scoped data model, and the async processor.
 

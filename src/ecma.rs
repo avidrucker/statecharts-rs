@@ -21,6 +21,10 @@ type Result<T> = std::result::Result<T, ExecError>;
 /// Nesting limit, so hostile input cannot overflow the stack.
 const MAX_DEPTH: usize = 64;
 
+/// Limit for chains such as `a.b.c`, which nest without brackets. It includes what is
+/// nested inside them.
+const MAX_HEIGHT: usize = 100;
+
 /// The [`ExecutionModel`] for the SCXML `ecmascript` data model (a subset).
 #[derive(Debug, Default)]
 pub struct EcmaModel {
@@ -233,10 +237,35 @@ enum Ast {
     Neg(Box<Ast>),
     Plus(Box<Ast>),
     TypeOf(Box<Ast>),
-    Binary(BinOp, Box<Ast>, Box<Ast>),
-    And(Box<Ast>, Box<Ast>),
-    Or(Box<Ast>, Box<Ast>),
+    /// `a + b - c`, applied from left to right. A list, because a tree of a long chain
+    /// would be too deep to walk.
+    Chain(Box<Ast>, Vec<(Link, Ast)>),
     Cond(Box<Ast>, Box<Ast>, Box<Ast>),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Link {
+    And,
+    Or,
+    Op(BinOp),
+}
+
+/// How deep the tree is.
+fn height(ast: &Ast) -> usize {
+    1 + match ast {
+        Ast::Lit(_) | Ast::Ident(_) => 0,
+        Ast::Array(items) => tallest(items),
+        Ast::Object(fields) => tallest(fields.iter().map(|(_, v)| v)),
+        Ast::Member(object, key) => height(object).max(height(key)),
+        Ast::Call(callee, args) => height(callee).max(tallest(args)),
+        Ast::Not(e) | Ast::Neg(e) | Ast::Plus(e) | Ast::TypeOf(e) => height(e),
+        Ast::Chain(first, rest) => height(first).max(tallest(rest.iter().map(|(_, v)| v))),
+        Ast::Cond(a, b, c) => height(a).max(height(b)).max(height(c)),
+    }
+}
+
+fn tallest<'a>(items: impl IntoIterator<Item = &'a Ast>) -> usize {
+    items.into_iter().map(height).max().unwrap_or(0)
 }
 
 struct Statement {
@@ -414,45 +443,38 @@ impl Parser {
     }
 
     fn binary(&mut self, min: u8) -> Result<Ast> {
-        let mut left = self.unary()?;
-        let mut chain = 0;
+        let first = self.unary()?;
+        let mut rest = Vec::new();
         loop {
-            let (level, op) = match self.peek() {
-                Tok::Punct("||") => (1, None),
-                Tok::Punct("&&") => (2, None),
-                Tok::Punct("==") => (3, Some(BinOp::Eq)),
-                Tok::Punct("!=") => (3, Some(BinOp::Ne)),
-                Tok::Punct("===") => (3, Some(BinOp::StrictEq)),
-                Tok::Punct("!==") => (3, Some(BinOp::StrictNe)),
-                Tok::Punct("<") => (4, Some(BinOp::Lt)),
-                Tok::Punct("<=") => (4, Some(BinOp::Le)),
-                Tok::Punct(">") => (4, Some(BinOp::Gt)),
-                Tok::Punct(">=") => (4, Some(BinOp::Ge)),
-                Tok::Ident(w) if w == "in" => (4, Some(BinOp::In)),
-                Tok::Punct("+") => (5, Some(BinOp::Add)),
-                Tok::Punct("-") => (5, Some(BinOp::Sub)),
-                Tok::Punct("*") => (6, Some(BinOp::Mul)),
-                Tok::Punct("/") => (6, Some(BinOp::Div)),
-                Tok::Punct("%") => (6, Some(BinOp::Rem)),
-                _ => return Ok(left),
+            let (level, link) = match self.peek() {
+                Tok::Punct("||") => (1, Link::Or),
+                Tok::Punct("&&") => (2, Link::And),
+                Tok::Punct("==") => (3, Link::Op(BinOp::Eq)),
+                Tok::Punct("!=") => (3, Link::Op(BinOp::Ne)),
+                Tok::Punct("===") => (3, Link::Op(BinOp::StrictEq)),
+                Tok::Punct("!==") => (3, Link::Op(BinOp::StrictNe)),
+                Tok::Punct("<") => (4, Link::Op(BinOp::Lt)),
+                Tok::Punct("<=") => (4, Link::Op(BinOp::Le)),
+                Tok::Punct(">") => (4, Link::Op(BinOp::Gt)),
+                Tok::Punct(">=") => (4, Link::Op(BinOp::Ge)),
+                Tok::Ident(w) if w == "in" => (4, Link::Op(BinOp::In)),
+                Tok::Punct("+") => (5, Link::Op(BinOp::Add)),
+                Tok::Punct("-") => (5, Link::Op(BinOp::Sub)),
+                Tok::Punct("*") => (6, Link::Op(BinOp::Mul)),
+                Tok::Punct("/") => (6, Link::Op(BinOp::Div)),
+                Tok::Punct("%") => (6, Link::Op(BinOp::Rem)),
+                _ => break,
             };
             if level <= min {
-                return Ok(left);
+                break;
             }
-            // A long chain nests to the left, so it needs a limit of its own.
-            chain += 1;
-            if chain > 1000 {
+            if rest.len() == 1000 {
                 return Err("expression is too long".into());
             }
             self.pos += 1;
-            let right = self.nested(|p| p.binary(level))?;
-            let (l, r) = (Box::new(left), Box::new(right));
-            left = match (op, level) {
-                (Some(op), _) => Ast::Binary(op, l, r),
-                (None, 1) => Ast::Or(l, r),
-                (None, _) => Ast::And(l, r),
-            };
+            rest.push((link, self.nested(|p| p.binary(level))?));
         }
+        Ok(if rest.is_empty() { first } else { Ast::Chain(first.into(), rest) })
     }
 
     fn unary(&mut self) -> Result<Ast> {
@@ -473,25 +495,28 @@ impl Parser {
 
     fn postfix(&mut self) -> Result<Ast> {
         let mut e = self.primary()?;
-        let mut chain = 0;
+        let mut tall = height(&e);
         loop {
-            chain += 1;
-            if chain > 1000 {
-                return Err("expression is too long".into());
-            }
             if self.eat(".") {
                 let Tok::Ident(name) = self.next() else {
                     return Err("expected a property name".into());
                 };
                 e = Ast::Member(e.into(), Ast::Lit(name.into()).into());
+                tall += 1;
             } else if self.eat("[") {
                 let key = self.ternary()?;
                 self.expect("]")?;
+                tall = 1 + tall.max(height(&key));
                 e = Ast::Member(e.into(), key.into());
             } else if self.eat("(") {
-                e = Ast::Call(e.into(), self.list(")")?);
+                let args = self.list(")")?;
+                tall = 1 + tall.max(tallest(&args));
+                e = Ast::Call(e.into(), args);
             } else {
                 return Ok(e);
+            }
+            if tall > MAX_HEIGHT {
+                return Err("expression is nested too deeply".into());
             }
         }
     }
@@ -811,22 +836,17 @@ fn eval(ast: &Ast, ctx: &Context<'_>) -> Result<Value> {
             }
             .into()
         }
-        Ast::Binary(op, a, b) => binary(*op, &eval(a, ctx)?, &eval(b, ctx)?)?,
-        Ast::And(a, b) => {
-            let a = eval(a, ctx)?;
-            if truthy(&a) {
-                eval(b, ctx)?
-            } else {
-                a
+        Ast::Chain(first, rest) => {
+            let mut left = eval(first, ctx)?;
+            for (link, right) in rest {
+                left = match link {
+                    Link::And if !truthy(&left) => left,
+                    Link::Or if truthy(&left) => left,
+                    Link::And | Link::Or => eval(right, ctx)?,
+                    Link::Op(op) => binary(*op, &left, &eval(right, ctx)?)?,
+                };
             }
-        }
-        Ast::Or(a, b) => {
-            let a = eval(a, ctx)?;
-            if truthy(&a) {
-                a
-            } else {
-                eval(b, ctx)?
-            }
+            left
         }
         Ast::Cond(c, a, b) => eval(if truthy(&eval(c, ctx)?) { a } else { b }, ctx)?,
     })
@@ -840,9 +860,10 @@ fn member(object: &Value, key: &Value) -> Result<Value> {
         Value::Array(a) if length => a.len().into(),
         Value::Array(a) => index(key).and_then(|i| a.get(i)).cloned().unwrap_or(Value::Null),
         Value::String(s) if length => s.encode_utf16().count().into(),
-        Value::String(s) => {
-            index(key).and_then(|i| s.chars().nth(i)).map_or(Value::Null, |c| c.to_string().into())
-        }
+        Value::String(s) => match index(key) {
+            Some(i) if i < units(s).len() => text(&units(s)[i..=i])?,
+            _ => Value::Null,
+        },
         Value::Bool(_) | Value::Number(_) => Value::Null,
     })
 }
@@ -920,7 +941,10 @@ fn math(name: &str, args: &[Value]) -> Result<Value> {
         "floor" => first()?.floor(),
         "ceil" => first()?.ceil(),
         // JavaScript rounds halves up, not away from zero.
-        "round" => (first()? + 0.5).floor(),
+        "round" => {
+            let n = first()?;
+            n.floor() + f64::from(u8::from(n - n.floor() >= 0.5))
+        }
         "trunc" => first()?.trunc(),
         "sqrt" => first()?.sqrt(),
         "pow" => first()?.powf(*nums.get(1).ok_or("Math.pow: missing argument")?),
@@ -930,51 +954,77 @@ fn math(name: &str, args: &[Value]) -> Result<Value> {
     })
 }
 
+/// JavaScript counts text in UTF-16 units, so an emoji takes two places.
+fn units(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+/// Half of an emoji is a string in JavaScript, but can't be stored here.
+fn text(units: &[u16]) -> Result<Value> {
+    Ok(String::from_utf16(units).map_err(|_| "the position is inside a character")?.into())
+}
+
+/// A position argument, between 0 and `len`.
+fn position(v: Option<&Value>, len: usize, default: usize) -> usize {
+    v.and_then(to_number).map_or(default, |n| (n.max(0.0) as usize).min(len))
+}
+
+fn find(all: &[u16], part: &[u16], from: usize) -> Option<usize> {
+    (from..=all.len()).find(|&i| all[i..].starts_with(part))
+}
+
 fn string_method(s: &str, name: &str, args: &[Value]) -> Result<Value> {
-    let arg = args.first().map(to_string).unwrap_or_default();
+    let all = units(s);
+    let len = all.len();
+    // Without an argument, these look for the text "undefined", as JavaScript does.
+    let arg = units(&args.first().map_or("undefined".into(), to_string));
+    let second = args.get(1);
     Ok(match name {
         "toString" => s.into(),
         "toUpperCase" => s.to_uppercase().into(),
         "toLowerCase" => s.to_lowercase().into(),
-        "trim" => s.trim().into(),
-        "includes" => s.contains(&arg).into(),
-        "startsWith" => s.starts_with(&arg).into(),
-        "endsWith" => s.ends_with(&arg).into(),
-        "indexOf" => match s.find(&arg) {
-            Some(i) => s[..i].chars().count().into(),
-            None => (-1).into(),
-        },
+        // JavaScript also counts the byte order mark as white space, but not U+0085.
+        "trim" => {
+            s.trim_matches(|c: char| c == '\u{feff}' || c.is_whitespace() && c != '\u{85}').into()
+        }
+        "includes" => find(&all, &arg, position(second, len, 0)).is_some().into(),
+        "startsWith" => all[position(second, len, 0)..].starts_with(&arg).into(),
+        "endsWith" => all[..position(second, len, len)].ends_with(&arg).into(),
+        "indexOf" => find(&all, &arg, position(second, len, 0)).map_or((-1).into(), Value::from),
         "concat" => args.iter().fold(s.to_string(), |acc, a| acc + &to_string(a)).into(),
         "charAt" => {
             let at = args.first().and_then(to_number).unwrap_or(0.0).trunc();
-            let found = if at < 0.0 { None } else { s.chars().nth(at as usize) };
-            found.map(String::from).unwrap_or_default().into()
+            let at = if at < 0.0 { len } else { (at as usize).min(len) };
+            text(&all[at..len.min(at + 1)])?
         }
-        "slice" | "substring" => {
-            let chars: Vec<char> = s.chars().collect();
-            if name == "slice" {
-                chars[slice_range(chars.len(), args)].iter().collect::<String>().into()
-            } else {
-                // substring() clamps negatives to zero and swaps reversed bounds.
-                let at = |i: usize, default: usize| {
-                    args.get(i)
-                        .and_then(to_number)
-                        .map_or(default, |n| (n.max(0.0) as usize).min(chars.len()))
-                };
-                let (a, b) = (at(0, 0), at(1, chars.len()));
-                chars[a.min(b)..a.max(b)].iter().collect::<String>().into()
-            }
+        "slice" => text(&all[slice_range(len, args)])?,
+        "substring" => {
+            // Reversed bounds are swapped.
+            let (a, b) = (position(args.first(), len, 0), position(second, len, len));
+            text(&all[a.min(b)..a.max(b)])?
         }
-        "split" if args.is_empty() => Value::Array(vec![s.into()]),
-        "split" if arg.is_empty() => s.chars().map(|c| Value::from(c.to_string())).collect(),
-        "split" => s.split(&arg).map(Value::from).collect(),
+        "split" => {
+            let limit = second.and_then(to_number).map_or(usize::MAX, |n| n as usize);
+            let parts: Vec<Value> = match args.first() {
+                None => vec![s.into()],
+                Some(by) if to_string(by).is_empty() => {
+                    all.iter().map(|u| text(&[*u])).collect::<Result<_>>()?
+                }
+                Some(by) => s.split(&to_string(by)).map(Value::from).collect(),
+            };
+            parts.into_iter().take(limit).collect()
+        }
         _ => return Err(format!("String.{name} is not supported").into()),
     })
 }
 
 fn array_method(mut a: Vec<Value>, name: &str, args: &[Value]) -> Result<Value> {
-    let position =
-        |a: &[Value]| a.iter().position(|v| strict_eq(v, args.first().unwrap_or(&Value::Null)));
+    let position = |a: &[Value]| {
+        // As for `slice`, a negative start counts from the end.
+        let from = slice_range(a.len(), args.get(1..).unwrap_or(&[])).start;
+        let found = |v| strict_eq(v, args.first().unwrap_or(&Value::Null));
+        (from..a.len()).find(|&i| found(&a[i]))
+    };
     Ok(match name {
         "concat" => {
             for v in args {

@@ -273,3 +273,107 @@ fn control_w3c_224_the_generated_id_is_right_and_only_the_guard_is_unsupported()
         "the rewritten guard can also say no"
     );
 }
+
+// ---- Long and deep expressions
+// Before the fix the `prove` test ended the whole process: an overflowing stack can't be
+// caught. It runs on a 2 MB stack, as a server's worker thread would.
+fn on_a_worker<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new().stack_size(2 << 20).spawn(f).unwrap().join().unwrap()
+}
+
+#[test]
+fn control_short_chains_and_shallow_nesting() {
+    on_a_worker(|| {
+        all(&[
+            ("1 + 2 * 3 - 4", json!(3)),
+            ("10 - 4 - 3", json!(3)),
+            ("0 || 'x' && 'y'", json!("y")),
+            ("1 && 0 || 2", json!(2)),
+            ("0 && nope", json!(0)),
+            ("1 || nope", json!(1)),
+            ("1 + 1 == 2 && 3 > 2", json!(true)),
+        ]);
+        let deep = format!("{}1{}", "(".repeat(20), ")".repeat(20));
+        all(&[(&deep, json!(1)), ("o.k", json!(1))]);
+        errors(&[&format!("{}1{}", "(".repeat(100), ")".repeat(100))]);
+    });
+}
+
+#[test]
+fn prove_no_expression_overflows_the_stack() {
+    on_a_worker(|| {
+        let chain = |start: &str| format!("{start}{}", " + 1".repeat(1000));
+        assert_eq!(js(&chain("1")), Some(json!(1001)));
+        // A long chain inside a long chain, as deep as the nesting limit allows.
+        let mut nested = chain("1");
+        for _ in 0..20 {
+            nested = chain(&format!("({nested})"));
+        }
+        assert_eq!(js(&nested), Some(json!(21001)));
+        // Chains that do nest have a limit, which counts what is inside them.
+        let long = |start: &str, n: usize| format!("({start}){}", ".concat([])".repeat(n));
+        assert_eq!(js(&long("a", 40)), Some(json!([1, 2, 3])));
+        assert_eq!(js(&long("a", 60)), None);
+        assert_eq!(js(&long(&long("a", 40), 40)), None);
+        // Each `.concat([])` adds two levels to the one of `a`, and the limit is 100.
+        assert_eq!((js(&long("a", 49)).is_some(), js(&long("a", 50)).is_some()), (true, false));
+        // What is inside an argument, an array or brackets counts as well.
+        let inner = long("a", 40);
+        for start in [format!("a.concat({inner})"), format!("[{inner}]"), format!("a[{inner}]")] {
+            assert_eq!(js(&long(&start, 15)), None, "{start}");
+        }
+    });
+}
+
+// ---- Built-in functions
+/// Every function the subset has, with the results of Node. `tools/ecma_builtins.js` writes the
+/// file. Before the fix 18 of them were wrong, for instance because `indexOf` ignored where to start.
+#[test]
+fn prove_built_in_functions_match_node() {
+    let calls = std::fs::read_to_string("tests/fixtures/ecma_builtins.jsonl").unwrap();
+    let mut wrong = Vec::new();
+    for line in calls.lines() {
+        let (src, want): (String, Value) = serde_json::from_str(line).unwrap();
+        let got = js(&src);
+        if !got.as_ref().is_some_and(|g| near(g, &want)) {
+            wrong.push((src, want, got));
+        }
+    }
+    assert!(calls.lines().count() == 150 && wrong.is_empty(), "(source, Node, got): {wrong:#?}");
+}
+
+#[test]
+fn control_calls_outside_the_subset_are_errors() {
+    errors(&[
+        "Math.abs()",
+        "Math.abs('x')",
+        "Math.pow(2)",
+        "Math.sin(1)",
+        "JSON.parse('1')",
+        "Array.of(1)",
+        "Object.keys(1)",
+        "Object.values(o)",
+        "s.repeat(2)",
+        "a.push(4)",
+        "n.toFixed(1)",
+        "u.toString()",
+        "nope(1)",
+        "o.nope()",
+        "s[0]()",
+    ]);
+}
+
+#[test]
+fn prove_text_is_not_cut_inside_a_character() {
+    errors(&["'\u{1F600}x'.slice(1)", "'\u{1F600}x'[0]", "'\u{1F600}'.split('')"]);
+    all(&[("'\u{1F600}x'.slice(0, 2)", json!("\u{1F600}"))]);
+}
+
+/// Known and documented: an object's keys are kept in alphabetical order.
+#[test]
+fn control_keys_are_sorted() {
+    all(&[
+        ("Object.keys({b: 1, a: 2})", json!(["a", "b"])),
+        ("JSON.stringify({b: 1, a: 2})", json!("{\"a\":2,\"b\":1}")),
+    ]);
+}

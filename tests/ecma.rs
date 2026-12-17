@@ -339,7 +339,7 @@ fn prove_built_in_functions_match_node() {
             wrong.push((src, want, got));
         }
     }
-    assert!(calls.lines().count() == 149 && wrong.is_empty(), "(source, Node, got): {wrong:#?}");
+    assert!(calls.lines().count() == 150 && wrong.is_empty(), "(source, Node, got): {wrong:#?}");
 }
 
 #[test]

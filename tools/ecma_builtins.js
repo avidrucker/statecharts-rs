@@ -9,7 +9,7 @@ n.toString()|true.toString()|o.toString()|a.toString()|s.toString()|(1.5).toStri
 s.includes('b')|s.includes('x')|s.includes('')|s.includes('a', 1)|s.startsWith('ab')|s.startsWith('b')|s.startsWith('b', 1)|s.endsWith('bc')|s.endsWith('ab')|s.endsWith('ab', 2)
 'abcabc'.indexOf('c')|'abcabc'.indexOf('c', 3)|'abc'.indexOf('')|'abc'.indexOf('x')|'abc'.indexOf('', 2)|'abc'.indexOf('a', -5)
 s.concat('d', 1)|s.concat()|s.concat([1, 2])
-s.charAt(1)|s.charAt()|s.charAt(5)|s[1]|s[5] == null|s.length|a.length
+s.charAt(1)|s.charAt()|s.charAt(5)|s[1]|s[5] == null|s[3] == null|s.length|a.length
 s.slice(1)|s.slice(-2)|s.slice(0, -1)|s.slice(2, 1)|s.slice()|s.slice(-9)|s.slice(1, 99)|s.substring(1)|s.substring(2, 0)|s.substring(-1, 2)|s.substring(1, 99)|s.substring()
 'a,b,c'.split(',')|s.split('')|s.split()|s.split('x')|'a,b,c'.split(',', 2)|''.split(',')|''.split('')|'a,b'.split(',', 0)
 a.concat(4)|a.concat([4, 5])|a.concat([4], 5, [[6]])|a.concat()

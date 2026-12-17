@@ -79,6 +79,7 @@
 ["s.charAt(5)",""]
 ["s[1]","b"]
 ["s[5] == null",true]
+["s[3] == null",true]
 ["s.length",3]
 ["a.length",3]
 ["s.slice(1)","bc"]

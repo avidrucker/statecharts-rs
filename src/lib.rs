@@ -42,6 +42,7 @@ mod memory;
 #[cfg(feature = "scxml")]
 pub mod scxml;
 mod session;
+pub mod store;
 mod viz;
 
 pub use builder::{

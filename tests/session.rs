@@ -758,3 +758,21 @@ fn foreach_index_counts_from_zero() {
     let (s, _) = logged(Machine::new(chart), &ManualClock::new());
     assert_eq!(s.data()["seen"], json!([[0, "x"], [1, "y"], [2, "z"]]));
 }
+
+/// Reading JSON may by default be off by the last digit.
+#[test]
+fn numbers_survive_json_exactly() {
+    let numbers = [227.08497622071621, 0.1 + 0.2, 1.0 / 3.0, 5e-324, f64::MAX];
+    let chart = statechart().data("n", json!(numbers)).child(state("a")).build().unwrap();
+    let mut random = 1u64;
+    let s = Session::start(chart).unwrap();
+    let text = serde_json::to_string(&s.snapshot()).unwrap();
+    assert_eq!(serde_json::from_str::<Snapshot>(&text).unwrap(), s.snapshot());
+    for _ in 0..10_000 {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        let n = (random >> 11) as f64 / 1e9;
+        assert_eq!(serde_json::from_str::<Value>(&json!(n).to_string()).unwrap(), n);
+    }
+}

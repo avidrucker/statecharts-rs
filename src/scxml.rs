@@ -217,7 +217,10 @@ impl Loader<'_> {
         for c in elements(el) {
             match tag(c) {
                 "state" | "parallel" | "final" | "history" => s.children.push(self.state(c)?),
-                "transition" => s.transitions.push(self.transition(c)?),
+                "transition" => {
+                    let t = self.transition(c)?;
+                    s.push_transition(t);
+                }
                 "onentry" => s.on_entry.push(self.content(c)?),
                 "onexit" => s.on_exit.push(self.content(c)?),
                 "datamodel" => {

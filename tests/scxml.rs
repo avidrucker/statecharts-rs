@@ -69,3 +69,19 @@ fn files_outside_the_directory_are_refused() {
     assert!(matches!(load("file:missing.txt"), Err(LoadError::Io(..))));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_transition_after_a_child_state_keeps_its_place() {
+    let record = |tag: &str| {
+        format!("<transition event='e'><assign location='t' expr=\"t + '{tag} '\"/></transition>")
+    };
+    let xml = doc(&format!(
+        "<datamodel><data id='t' expr=\"''\"/></datamodel>
+        <parallel id='p'><state id='r1'/><state id='r2'>{}</state>{}</parallel>",
+        record("r2"),
+        record("p")
+    ));
+    let mut s = Session::start(from_str(&xml).unwrap()).unwrap();
+    s.send("e").unwrap();
+    assert_eq!(s.data()["t"], "r2 p ");
+}

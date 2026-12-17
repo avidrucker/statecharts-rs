@@ -5,6 +5,7 @@
 //! Internally a [`Run`] mirrors the imperative pseudocode of the W3C
 //! recommendation: <https://www.w3.org/TR/scxml/#AlgorithmforSCXMLInterpretation>
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -600,7 +601,11 @@ impl<'a> Run<'a> {
     }
 
     fn guard(&mut self, t: &Trans) -> bool {
-        let Some(cond) = &t.cond else { return true };
+        t.cond.as_ref().is_none_or(|c| self.holds(c))
+    }
+
+    /// A condition that fails counts as false and raises an error (W3C 5.9.1).
+    fn holds(&mut self, cond: &Expr) -> bool {
         match self.eval(cond) {
             Ok(v) => self.machine.execution_model.truthy(&v),
             Err(e) => {
@@ -685,7 +690,12 @@ impl<'a> Run<'a> {
             return;
         }
         self.exit_states(enabled);
-        for e in enabled {
+        // States selected these transitions in their own order, but the content runs in
+        // document order (W3C 3.13). Of two transitions written before the same state,
+        // the deeper one comes first.
+        let mut in_order = enabled.to_vec();
+        in_order.sort_by_key(|e| (e.t.before, Reverse(e.source)));
+        for e in in_order {
             self.run_items(&e.t.content);
         }
         self.enter_states(enabled);
@@ -1011,14 +1021,7 @@ impl<'a> Run<'a> {
             },
             Action::If(branches) => {
                 for (cond, content) in branches {
-                    let taken = match cond {
-                        None => true,
-                        Some(c) => {
-                            let v = self.eval(c)?;
-                            self.machine.execution_model.truthy(&v)
-                        }
-                    };
-                    if taken {
+                    if cond.as_ref().is_none_or(|c| self.holds(c)) {
                         return Ok(self.run_items(content));
                     }
                 }

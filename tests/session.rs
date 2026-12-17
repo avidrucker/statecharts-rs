@@ -172,6 +172,125 @@ fn endless_charts_are_reported_and_change_nothing() {
     assert!(s.in_state("ok"));
 }
 
+#[test]
+fn a_failing_if_condition_counts_as_false() {
+    let failing = || try_expr(|_| Err::<bool, _>("no".into()));
+    let cases = [
+        (vec![(Some(failing()), vec![note("then")])], vec!["after", "error"]),
+        (
+            vec![(Some(failing()), vec![note("then")]), (None, vec![note("else")])],
+            vec!["else", "after", "error"],
+        ),
+        (
+            vec![
+                (Some(failing()), vec![note("then")]),
+                (Some(true.into()), vec![note("elseif")]),
+                (None, vec![note("else")]),
+            ],
+            vec!["elseif", "after", "error"],
+        ),
+        // An error inside the branch is different: it aborts the block.
+        (vec![(None, vec![boom(), note("rest of branch")])], vec!["error"]),
+    ];
+    for (branches, expected) in cases {
+        let chart = statechart()
+            .child(state("a").on_entry([Action::If(branches), note("after")]))
+            .transition(on("error.execution").run(note("error")))
+            .build()
+            .unwrap();
+        assert_eq!(*logged(chart, &ManualClock::new()).1.borrow(), expected);
+    }
+}
+
+// ---- Order ------------------------------------------------------------------
+
+/// The order in which the content of transitions on `e` runs.
+fn content_order(p: State) -> Vec<String> {
+    let chart = statechart().child(p).build().unwrap();
+    let (mut s, log) = logged(chart, &ManualClock::new());
+    s.send("e").unwrap();
+    let order = log.borrow().clone();
+    order
+}
+
+/// The state reached when an ancestor and a region both act on `e`. The ancestor's
+/// transition is written first or last.
+fn reached(
+    ancestor: Action,
+    region: Action,
+    ancestor_first: bool,
+    exits: [Transition; 2],
+) -> &'static str {
+    let on_ancestor = on("e").run(ancestor);
+    let r1 = state("r1").transition(on("e").run(region));
+    let mut p = parallel("p");
+    p = if ancestor_first {
+        p.transition(on_ancestor).child(r1).child(state("r2"))
+    } else {
+        p.child(r1).transition(on_ancestor).child(state("r2"))
+    };
+    for t in exits {
+        p = p.transition(t);
+    }
+    let chart =
+        statechart().data("x", 3).child(p).child(state("A")).child(state("B")).build().unwrap();
+    let mut s = Session::start(chart).unwrap();
+    s.send("e").unwrap();
+    ["A", "B"].into_iter().find(|id| s.in_state(id)).expect("neither A nor B was reached")
+}
+
+#[test]
+fn the_order_of_content_can_decide_which_state_is_reached() {
+    // Both raise an event, and the one handled first wins.
+    let by_event = |first| {
+        reached(
+            raise("from-ancestor"),
+            raise("from-region"),
+            first,
+            [on("from-ancestor").target("A"), on("from-region").target("B")],
+        )
+    };
+    assert_eq!((by_event(true), by_event(false)), ("A", "B"));
+    // Both write x, and an eventless guard reads it: 3 * 2 + 1 = 7, (3 + 1) * 2 = 8.
+    let x = |c: &Context<'_>| c.get_i64("x").unwrap();
+    let by_data = |first| {
+        reached(
+            assign("x", expr(move |c| x(c) * 2)),
+            assign("x", expr(move |c| x(c) + 1)),
+            first,
+            [
+                eventless().target("A").when(move |c| x(c) == 7),
+                eventless().target("B").when(move |c| x(c) == 8),
+            ],
+        )
+    };
+    assert_eq!((by_data(true), by_data(false)), ("A", "B"));
+}
+
+#[test]
+fn transition_content_runs_in_document_order() {
+    let ancestor = || on("e").run(note("ancestor"));
+    let region = |id: &str| state(id).transition(on("e").run(note(id)));
+    // r1 selects its own transition before r2 selects the ancestor's.
+    assert_eq!(
+        content_order(parallel("p").transition(ancestor()).child(region("r1")).child(state("r2"))),
+        ["ancestor", "r1"]
+    );
+    // A transition counts where it is written, also between children.
+    assert_eq!(
+        content_order(parallel("p").child(region("r1")).transition(ancestor()).child(state("r2"))),
+        ["r1", "ancestor"]
+    );
+    assert_eq!(
+        content_order(parallel("p").child(state("r1")).transition(ancestor()).child(region("r2"))),
+        ["ancestor", "r2"]
+    );
+    assert_eq!(
+        content_order(parallel("p").child(state("r1")).child(region("r2")).transition(ancestor())),
+        ["r2", "ancestor"]
+    );
+}
+
 // ---- Data ------------------------------------------------------------------
 
 #[test]
@@ -615,4 +734,27 @@ fn diagrams() {
     let dot = chart.to_dot();
     assert!(dot.contains("subgraph cluster_1"));
     assert!(dot.contains("s5 -> s6 [label=\"x [a < b]\"];"), "{dot}");
+}
+
+// ---- Executable content ----------------------------------------------------
+
+/// W3C 4.6 leaves the base to the data model; ECMAScript (B.2) and Rust count from 0.
+#[test]
+fn foreach_index_counts_from_zero() {
+    let body = script(|c| {
+        let mut seen = c.get("seen").unwrap().as_array().unwrap().clone();
+        seen.push(json!([c.get("i"), c.get("item")]));
+        Op::assign("seen", seen)
+    });
+    let chart = statechart()
+        .child(state("a").data("seen", json!([])).on_entry(Action::Foreach {
+            array: json!(["x", "y", "z"]).into(),
+            item: "item".into(),
+            index: Some("i".into()),
+            content: vec![body],
+        }))
+        .build()
+        .unwrap();
+    let (s, _) = logged(Machine::new(chart), &ManualClock::new());
+    assert_eq!(s.data()["seen"], json!([[0, "x"], [1, "y"], [2, "z"]]));
 }

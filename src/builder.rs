@@ -38,6 +38,9 @@ pub struct Transition {
     pub(crate) targets: Vec<String>,
     pub(crate) internal: bool,
     pub(crate) content: Vec<Action>,
+    /// How many child states were added before this transition. Building the chart
+    /// replaces it with the index of the next state.
+    pub(crate) slot: usize,
 }
 
 /// A transition taken when an event matches any of the space-separated
@@ -245,10 +248,17 @@ impl State {
         self
     }
 
-    /// Add a transition. Order matters: the first match wins.
+    /// Add a transition. Order matters: the first match wins, and when several
+    /// transitions are taken together, their content runs in the order in which they
+    /// and the child states were added.
     pub fn transition(mut self, t: Transition) -> Self {
-        self.transitions.push(t);
+        self.push_transition(t);
         self
+    }
+
+    pub(crate) fn push_transition(&mut self, mut t: Transition) {
+        t.slot = self.children.len();
+        self.transitions.push(t);
     }
 
     /// Go to `target` when `event` arrives.

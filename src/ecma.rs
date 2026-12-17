@@ -860,9 +860,10 @@ fn member(object: &Value, key: &Value) -> Result<Value> {
         Value::Array(a) if length => a.len().into(),
         Value::Array(a) => index(key).and_then(|i| a.get(i)).cloned().unwrap_or(Value::Null),
         Value::String(s) if length => s.encode_utf16().count().into(),
-        Value::String(s) => {
-            index(key).and_then(|i| s.chars().nth(i)).map_or(Value::Null, |c| c.to_string().into())
-        }
+        Value::String(s) => match index(key) {
+            Some(i) if i < units(s).len() => text(&units(s)[i..=i])?,
+            _ => Value::Null,
+        },
         Value::Bool(_) | Value::Number(_) => Value::Null,
     })
 }
@@ -940,7 +941,10 @@ fn math(name: &str, args: &[Value]) -> Result<Value> {
         "floor" => first()?.floor(),
         "ceil" => first()?.ceil(),
         // JavaScript rounds halves up, not away from zero.
-        "round" => (first()? + 0.5).floor(),
+        "round" => {
+            let n = first()?;
+            n.floor() + f64::from(u8::from(n - n.floor() >= 0.5))
+        }
         "trunc" => first()?.trunc(),
         "sqrt" => first()?.sqrt(),
         "pow" => first()?.powf(*nums.get(1).ok_or("Math.pow: missing argument")?),
@@ -950,51 +954,77 @@ fn math(name: &str, args: &[Value]) -> Result<Value> {
     })
 }
 
+/// JavaScript counts text in UTF-16 units, so an emoji takes two places.
+fn units(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+/// Half of an emoji is a string in JavaScript, but can't be stored here.
+fn text(units: &[u16]) -> Result<Value> {
+    Ok(String::from_utf16(units).map_err(|_| "the position is inside a character")?.into())
+}
+
+/// A position argument, between 0 and `len`.
+fn position(v: Option<&Value>, len: usize, default: usize) -> usize {
+    v.and_then(to_number).map_or(default, |n| (n.max(0.0) as usize).min(len))
+}
+
+fn find(all: &[u16], part: &[u16], from: usize) -> Option<usize> {
+    (from..=all.len()).find(|&i| all[i..].starts_with(part))
+}
+
 fn string_method(s: &str, name: &str, args: &[Value]) -> Result<Value> {
-    let arg = args.first().map(to_string).unwrap_or_default();
+    let all = units(s);
+    let len = all.len();
+    // Without an argument, these look for the text "undefined", as JavaScript does.
+    let arg = units(&args.first().map_or("undefined".into(), to_string));
+    let second = args.get(1);
     Ok(match name {
         "toString" => s.into(),
         "toUpperCase" => s.to_uppercase().into(),
         "toLowerCase" => s.to_lowercase().into(),
-        "trim" => s.trim().into(),
-        "includes" => s.contains(&arg).into(),
-        "startsWith" => s.starts_with(&arg).into(),
-        "endsWith" => s.ends_with(&arg).into(),
-        "indexOf" => match s.find(&arg) {
-            Some(i) => s[..i].chars().count().into(),
-            None => (-1).into(),
-        },
+        // JavaScript also counts the byte order mark as white space, but not U+0085.
+        "trim" => {
+            s.trim_matches(|c: char| c == '\u{feff}' || c.is_whitespace() && c != '\u{85}').into()
+        }
+        "includes" => find(&all, &arg, position(second, len, 0)).is_some().into(),
+        "startsWith" => all[position(second, len, 0)..].starts_with(&arg).into(),
+        "endsWith" => all[..position(second, len, len)].ends_with(&arg).into(),
+        "indexOf" => find(&all, &arg, position(second, len, 0)).map_or((-1).into(), Value::from),
         "concat" => args.iter().fold(s.to_string(), |acc, a| acc + &to_string(a)).into(),
         "charAt" => {
             let at = args.first().and_then(to_number).unwrap_or(0.0).trunc();
-            let found = if at < 0.0 { None } else { s.chars().nth(at as usize) };
-            found.map(String::from).unwrap_or_default().into()
+            let at = if at < 0.0 { len } else { (at as usize).min(len) };
+            text(&all[at..len.min(at + 1)])?
         }
-        "slice" | "substring" => {
-            let chars: Vec<char> = s.chars().collect();
-            if name == "slice" {
-                chars[slice_range(chars.len(), args)].iter().collect::<String>().into()
-            } else {
-                // substring() clamps negatives to zero and swaps reversed bounds.
-                let at = |i: usize, default: usize| {
-                    args.get(i)
-                        .and_then(to_number)
-                        .map_or(default, |n| (n.max(0.0) as usize).min(chars.len()))
-                };
-                let (a, b) = (at(0, 0), at(1, chars.len()));
-                chars[a.min(b)..a.max(b)].iter().collect::<String>().into()
-            }
+        "slice" => text(&all[slice_range(len, args)])?,
+        "substring" => {
+            // Reversed bounds are swapped.
+            let (a, b) = (position(args.first(), len, 0), position(second, len, len));
+            text(&all[a.min(b)..a.max(b)])?
         }
-        "split" if args.is_empty() => Value::Array(vec![s.into()]),
-        "split" if arg.is_empty() => s.chars().map(|c| Value::from(c.to_string())).collect(),
-        "split" => s.split(&arg).map(Value::from).collect(),
+        "split" => {
+            let limit = second.and_then(to_number).map_or(usize::MAX, |n| n as usize);
+            let parts: Vec<Value> = match args.first() {
+                None => vec![s.into()],
+                Some(by) if to_string(by).is_empty() => {
+                    all.iter().map(|u| text(&[*u])).collect::<Result<_>>()?
+                }
+                Some(by) => s.split(&to_string(by)).map(Value::from).collect(),
+            };
+            parts.into_iter().take(limit).collect()
+        }
         _ => return Err(format!("String.{name} is not supported").into()),
     })
 }
 
 fn array_method(mut a: Vec<Value>, name: &str, args: &[Value]) -> Result<Value> {
-    let position =
-        |a: &[Value]| a.iter().position(|v| strict_eq(v, args.first().unwrap_or(&Value::Null)));
+    let position = |a: &[Value]| {
+        // As for `slice`, a negative start counts from the end.
+        let from = slice_range(a.len(), args.get(1..).unwrap_or(&[])).start;
+        let found = |v| strict_eq(v, args.first().unwrap_or(&Value::Null));
+        (from..a.len()).find(|&i| found(&a[i]))
+    };
     Ok(match name {
         "concat" => {
             for v in args {

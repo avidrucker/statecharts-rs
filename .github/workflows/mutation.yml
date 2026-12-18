@@ -4,7 +4,6 @@ name: mutation testing
 # The same as running tools/mutants.sh locally, split into 8 fixed parts.
 on:
   workflow_dispatch:
-  pull_request:  # TEMPORARY: to try it once on its own pull request
 
 permissions:
   contents: read

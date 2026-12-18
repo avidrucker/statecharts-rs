@@ -93,6 +93,13 @@ cargo run --example run_scxml -- examples/traffic_light.scxml
   `statecharts-py` runs them. This engine must match every configuration and the order of
   every entry, exit and transition action. 80 recorded charts run with `cargo test`. The
   original Clojure engine was run on the same 80 charts and gives the same results.
+- **Mutation testing:** `tools/mutants.sh` plants one small bug at a time with
+  [cargo-mutants](https://mutants.rs) 27.1.0 and checks that a test fails. The same code gives
+  the same 1,180 bugs, in the same order. Of the 985 that compile, the tests catch 931. The other
+  54 are listed in `tools/mutants-baseline.txt`, and a run reports any new ones. Everything takes
+  a few hours on two cores, so the "mutation testing" workflow runs it on GitHub in 8 parts
+  (under an hour), only when started by hand. `--shard 2/8` runs a fixed part, `-f src/ecma.rs`
+  one file.
 
 ## Differences from the Clojure library
 

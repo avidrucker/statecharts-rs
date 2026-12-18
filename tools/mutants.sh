@@ -47,8 +47,12 @@ cargo mutants --no-shuffle -o target ${args[@]+"${args[@]}"} || status=$?
 # 0: all caught; 2: some survived; 3: some timed out (they count as caught). Others: failure.
 case $status in 0|2|3) ;; *) echo "cargo mutants failed ($status)" >&2; exit $status ;; esac
 
-# "src/x.rs:12:5: replace a with b" -> "src/x.rs #1: replace a with b"
-name() { sed -E 's/^([^:]+):[0-9]+:[0-9]+: /\1 /' | awk '{k=$0; n[k]++; f=$1; $1=""; print f " #" n[k] ":" $0}' | sort; }
+# Names without line numbers: "src/x.rs:12:5: replace a with b" -> "src/x.rs #1: replace a with b",
+# where #1 counts identical changes in that file over the whole list, so it doesn't depend on
+# which part was run or which bugs were caught.
+cargo mutants --list 2>/dev/null | awk '{raw=$0; sub(/:[0-9]+:[0-9]+: /, " "); k=$0; n[k]++;
+  f=$1; $1=""; print raw "\t" f " #" n[k] ":" $0}' > "$OUT/names.tsv"
+name() { awk -F'\t' 'NR==FNR {m[$1]=$2; next} {print (($0 in m) ? m[$0] : $0)}' "$OUT/names.tsv" - | sort; }
 name < "$OUT/missed.txt" > "$OUT/survivors.txt"
 caught=$(cat "$OUT/caught.txt" "$OUT/timeout.txt" 2>/dev/null | wc -l)
 missed=$(wc -l < "$OUT/survivors.txt")

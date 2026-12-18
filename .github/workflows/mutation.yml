@@ -11,13 +11,13 @@ permissions:
 
 jobs:
   part:
-    name: part ${{ matrix.shard }} of 8
+    name: shard ${{ matrix.shard }}/8
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]  # cargo-mutants counts from 0
     services:
       postgres:
         image: postgres:16
@@ -32,7 +32,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo install cargo-mutants --version 27.1.0 --locked
       - name: Plant bugs
-        run: tools/mutants.sh --shard ${{ matrix.shard - 1 }}/8 || [ $? = 1 ]
+        run: tools/mutants.sh --shard ${{ matrix.shard }}/8 || [ $? = 1 ]  # 1: survivors not in the baseline
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:

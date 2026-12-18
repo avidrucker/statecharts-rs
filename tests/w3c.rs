@@ -22,10 +22,10 @@ fn run(path: &Path, dir: &Path) -> Result<(), String> {
         .start()
         .map_err(|e| e.to_string())?;
     s.run_until_idle().map_err(|e| e.to_string())?;
-    if s.in_state("pass") && !s.is_running() {
+    if s.memory().final_state() == Some("pass") && !s.is_running() {
         Ok(())
     } else {
-        Err(format!("ended in {:?}", s.configuration()))
+        Err(format!("ended in {:?}, in {:?}", s.memory().final_state(), s.configuration()))
     }
 }
 

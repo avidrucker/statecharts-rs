@@ -1,0 +1,44 @@
+# Comparing the three engines
+
+`crosscheck.sh` makes random charts and checks that statecharts-py, this crate and the
+original Clojure library (fulcrologic/statecharts) run them the same way: the same states and
+the same order of entries, exits and transition actions after every event.
+
+Needs Python 3.10+, Rust, and Node 18+. The Clojure library runs on
+[nbb](https://github.com/babashka/nbb) (pinned in `package.json`), so no JVM or Maven is needed.
+
+    tools/oracle/crosscheck.sh ../statecharts-py ../statecharts 1000 101
+    tools/oracle/crosscheck.sh ../statecharts-py ../statecharts 1000 202 --order-sensitive
+
+The arguments are a statecharts-py checkout, a fulcrologic/statecharts checkout, how many
+charts, and a seed. The same count and seed give the same charts. With `--order-sensitive`,
+transitions also raise events and make writes that do not commute, and guards read them, so a
+wrong order of actions changes the states that are reached.
+
+What it does:
+
+1. `tools/generate_differential.py` makes the charts with statecharts-py and records each step.
+2. `tests/differential.rs` replays them in this crate (`DIFFERENTIAL_CASES`).
+3. `setup.py` copies the Clojure sources into the work directory and patches them to load on
+   nbb. The patches touch no engine logic: macros are exposed to the interpreter, spec
+   declarations are dropped, and exceptions the interpreter wraps are unwrapped. `stubs/` stands
+   in for timbre, guardrails and fulcro-spec.
+4. `diff.cljs` replays the charts on the sync Clojure engine and compares each step.
+5. `diff_async.cljs` compares the Clojure async engine, plain and with every expression
+   returning a promise, with its sync engine.
+
+The script exits non-zero when any engine differs. `diffs.json` in the work directory (printed
+at the start; set `WORK` to choose it) lists the Clojure differences.
+
+## Checking that it can fail
+
+A comparison that can't fail proves nothing. To see this one fail, corrupt a recorded step, or
+plant a bug in the Clojure copy, such as running the transitions' actions in reverse order in
+`execute-transition-content!` (`src/com/fulcrologic/statecharts/algorithms/v20150901_impl.cljc`
+in the work directory). That bug changes the steps of about a quarter of 1,000 plain charts.
+
+## Where the engines are known to differ
+
+An ended session: all three report no active states (W3C Appendix D, exitInterpreter). Before
+December 2026 the ports kept the top-level final state; see statecharts-py
+`docs/open-questions.md`.

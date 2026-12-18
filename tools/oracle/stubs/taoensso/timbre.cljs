@@ -1,0 +1,11 @@
+(ns taoensso.timbre)
+(def errors (atom []))
+(defmacro spy ([x] x) ([_ x] x) ([_ _ x] x))
+(defn set-min-level! [& _])
+(defn- nop [& _] nil)
+(def trace nop) (def debug nop) (def debugf nop) (def info nop) (def infof nop)
+(defn- rec [lvl] (fn [& args] (swap! errors conj (into [lvl] (map #(if (instance? js/Error %) (.-message %) %) args))) nil))
+(def warn (rec :warn)) (def warnf (rec :warn)) (def error (rec :error)) (def errorf (rec :error))
+
+(defmacro with-level [_ & body] `(do ~@body))
+(defmacro with-min-level [_ & body] `(do ~@body))

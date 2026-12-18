@@ -335,3 +335,97 @@ fn control_script_error_is_reported() {
 fn prove_statements_before_a_script_error_take_effect() {
     assert_eq!(script_then_check_x("x = 1; y = missing"), json!(1));
 }
+
+// ---- Gaps that mutation testing found in the fixes above --------------------------------
+
+/// A parent whose state `p` invokes a child that never finishes; `again` re-enters `p`, which
+/// cancels the child and invokes a new one. With `id`, every child has that invoke id.
+fn reinvoking(id: Option<&str>, agains: usize) -> Value {
+    let id = id.map_or(String::new(), |i| format!("id='{i}'"));
+    let xml = doc(&format!(
+        "initial='p'><state id='p'>
+          <invoke {id}><content><scxml xmlns='http://www.w3.org/2005/07/scxml' version='1.0'>
+            <state id='c'/></scxml></content></invoke>
+          <transition event='again' target='p'/>
+        </state>"
+    ));
+    let chart = scxml::from_str(&xml).unwrap();
+    let mut s =
+        Session::builder(Arc::new(Machine::new(chart))).clock(ManualClock::new()).start().unwrap();
+    for _ in 0..agains {
+        s.send("again").unwrap();
+        s.run_until_idle().unwrap();
+    }
+    serde_json::to_value(s.memory()).unwrap()["cancelled"].clone()
+}
+
+#[test]
+fn a_session_remembers_its_last_16_cancelled_invocations() {
+    let after = |n| reinvoking(None, n).as_array().map_or(0, Vec::len);
+    assert_eq!((after(1), after(2), after(16), after(17), after(20)), (1, 2, 16, 16, 16));
+}
+
+/// The `cancelled` list of a session whose state invokes `job` of a type this engine doesn't
+/// run itself, and is re-entered `agains` times.
+fn reinvoking_a_service(agains: usize) -> Value {
+    let xml = doc("initial='p'><state id='p'>
+          <invoke id='job' type='http://example.com/service'/>
+          <transition event='again' target='p'/>
+        </state>");
+    let chart = scxml::from_str(&xml).unwrap();
+    let mut s =
+        Session::builder(Arc::new(Machine::new(chart))).clock(ManualClock::new()).start().unwrap();
+    for _ in 0..agains {
+        s.send("again").unwrap();
+        s.run_until_idle().unwrap();
+    }
+    serde_json::to_value(s.memory()).unwrap()["cancelled"].clone()
+}
+
+#[test]
+fn a_service_invoked_again_is_no_longer_cancelled() {
+    assert_eq!(reinvoking_a_service(3), Value::Null);
+}
+
+#[test]
+fn an_id_invoked_again_is_no_longer_cancelled() {
+    // `kid` was cancelled and at once invoked again, so its events count again.
+    assert_eq!(reinvoking(Some("kid"), 3), Value::Null);
+}
+
+#[test]
+fn quoted_keys_may_hold_quotes_and_backslashes() {
+    assert_eq!(
+        after_script(
+            "o[\"a\\\"b\"] = 1; o[\"c\\\\d\"] = 2",
+            &["o['a\\&quot;b']", "o['c\\\\d']", "typeof o.a"]
+        ),
+        vec![json!(1), json!(2), json!("undefined")]
+    );
+}
+
+// Node: [a['+1'], a['01'], a['1'], a['00']] -> [undefined, undefined, 2, undefined]
+#[test]
+fn only_canonical_index_names_are_indexes() {
+    let got: Vec<Value> =
+        ["a['+1']", "a['01']", "a['1']", "a['00']"].iter().map(|s| js(s)).collect();
+    assert_eq!(got, vec![json!(null), json!(null), json!(2), json!(null)]);
+}
+
+/// The value of `x` after it was set to `levels` arrays or objects, one inside the other.
+fn nested(levels: usize, object: bool) -> Value {
+    let mut v = json!(1);
+    for _ in 0..levels {
+        v = if object { json!({ "a": v }) } else { json!([v]) };
+    }
+    let chart = statechart().data("x", v).child(state("a")).build().unwrap();
+    Session::start(chart).unwrap().data()["x"].clone()
+}
+
+#[test]
+fn data_may_be_nested_100_levels_deep_not_101() {
+    for object in [false, true] {
+        assert!(!nested(100, object).is_null(), "100 levels, object: {object}");
+        assert!(nested(101, object).is_null(), "101 levels, object: {object}");
+    }
+}

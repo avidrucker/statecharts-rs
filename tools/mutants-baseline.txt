@@ -6,7 +6,6 @@ src/chart.rs #1: replace || with && in Chart::check
 src/chart.rs #1: replace || with && in Chart::check_targets
 src/chart.rs #2: replace || with && in Chart::check
 src/ecma.rs #1: delete match arm (Value::Number(x), Value::Number(y)) in strict_eq
-src/ecma.rs #1: delete match arm Value::Array(v) in binary
 src/ecma.rs #1: replace && with || in Parser::statement
 src/ecma.rs #1: replace + with * in Parser::postfix
 src/ecma.rs #1: replace + with * in lex_number

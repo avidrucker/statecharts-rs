@@ -25,7 +25,8 @@ What it does:
    in for timbre, guardrails and fulcro-spec.
 4. `diff.cljs` replays the charts on the sync Clojure engine and compares each step.
 5. `diff_async.cljs` compares the Clojure async engine, plain and with every expression
-   returning a promise, with its sync engine.
+   returning a promise, with its sync engine. This is the slow part: about 10 minutes per
+   1,000 charts on two cores. Set `ORACLE_PROGRESS=1` to print each chart's number.
 
 The script exits non-zero when any engine differs. `diffs.json` in the work directory (printed
 at the start; set `WORK` to choose it) lists the Clojure differences.

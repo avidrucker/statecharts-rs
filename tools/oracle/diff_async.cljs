@@ -32,6 +32,7 @@
 
 (p/let [_ (reduce (fn [a [i {:strs [tree events]}]]
                     (p/then a (fn [_]
+                                (when (aget js/process.env "ORACLE_PROGRESS") (js/console.error "case" i))
                                 (p/let [s (drive simple/strict-env simple/register! identity tree events)
                                         x (drive strict-async sa/register! identity tree events)
                                         d (drive strict-async sa/register! promised tree events)]

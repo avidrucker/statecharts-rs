@@ -1,0 +1,39 @@
+name: mutation testing
+
+# Only when started by hand: Actions > mutation testing > Run workflow.
+# The same as running tools/mutants.sh locally, split into 8 fixed parts.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  part:
+    name: shard ${{ matrix.shard }}/8
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]  # cargo-mutants counts from 0
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: statecharts_dev
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo install cargo-mutants --version 27.1.0 --locked
+      - name: Plant bugs
+        run: tools/mutants.sh --shard ${{ matrix.shard }}/8 || [ $? = 3 ]  # 3: survivors not in the baseline
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: survivors-${{ matrix.shard }}
+          path: target/mutants.out/survivors.txt

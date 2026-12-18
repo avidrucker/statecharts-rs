@@ -1,0 +1,4 @@
+# Settings for `cargo mutants`. Run it through tools/mutants.sh, which compares the result
+# with tools/mutants-baseline.txt.
+additional_cargo_args = ["--all-features"]
+timeout_multiplier = 3.0

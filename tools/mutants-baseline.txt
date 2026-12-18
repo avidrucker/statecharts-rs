@@ -1,0 +1,55 @@
+# Bugs that no test catches, from: tools/mutants.sh --update-baseline
+src/builder.rs #1: replace eventless -> Transition with Default::default()
+src/chart.rs #1: replace + with * in Chart::add
+src/chart.rs #1: replace + with * in Chart::check_targets
+src/chart.rs #1: replace || with && in Chart::check
+src/chart.rs #1: replace || with && in Chart::check_targets
+src/chart.rs #2: replace || with && in Chart::check
+src/ecma.rs #1: delete match arm (Value::Number(x), Value::Number(y)) in strict_eq
+src/ecma.rs #1: delete match arm Value::Array(v) in binary
+src/ecma.rs #1: replace && with || in Parser::statement
+src/ecma.rs #1: replace + with * in Parser::postfix
+src/ecma.rs #1: replace + with * in lex_number
+src/ecma.rs #1: replace > with == in Parser::nested
+src/ecma.rs #1: replace > with == in Parser::postfix
+src/ecma.rs #1: replace > with >= in Parser::nested
+src/ecma.rs #1: replace > with >= in Parser::postfix
+src/ecma.rs #1: replace > with >= in float_prefix
+src/ecma.rs #1: replace > with >= in lex_number
+src/ecma.rs #1: replace > with >= in number_to_string
+src/ecma.rs #1: replace match guard RESERVED.contains(&w) with false in Parser::primary
+src/ecma.rs #1: replace match guard n >= 0.0 && n.fract() == 0.0 with true in Parser::statement
+src/ecma.rs #1: replace match guard scalar(a) with false in loose_eq
+src/ecma.rs #1: replace match guard scalar(a) with true in loose_eq
+src/ecma.rs #1: replace match guard scalar(b) with true in loose_eq
+src/ecma.rs #1: replace || with && in Parser::statement
+src/ecma.rs #5: replace + with * in lex_number
+src/ecma.rs #5: replace + with - in lex_number
+src/ecma.rs #6: replace + with * in lex_number
+src/ecma.rs #6: replace + with - in lex_number
+src/expr.rs #1: replace <impl IntoOps for ()>::into_ops -> Result<Vec<Op>, ExecError> with Ok(vec![])
+src/expr.rs #1: replace <impl fmt::Debug for Action>::fmt -> fmt::Result with Ok(Default::default())
+src/expr.rs #1: replace <impl fmt::Debug for Expr>::fmt -> fmt::Result with Ok(Default::default())
+src/expr.rs #1: replace <impl fmt::Display for ExecError>::fmt -> fmt::Result with Ok(Default::default())
+src/expr.rs #1: replace ExecutionModel::run_script -> Result<Vec<Op>, ExecError> with Ok(vec![])
+src/machine.rs #1: replace && with || in Run<'a>::exit_interpreter
+src/machine.rs #1: replace <impl fmt::Debug for Machine>::fmt -> fmt::Result with Ok(Default::default())
+src/machine.rs #4: delete ! in Run<'a>::execute
+src/scxml.rs #1: delete match arm LoadError::Io(_, e) in <impl std::error::Error for LoadError>::source
+src/scxml.rs #1: replace <impl fmt::Display for LoadError>::fmt -> fmt::Result with Ok(Default::default())
+src/scxml.rs #1: replace > with == in Loader<'_>::nested
+src/scxml.rs #1: replace > with >= in Loader<'_>::nested
+src/scxml.rs #1: replace match guard tag(chart) == "scxml" with false in Loader<'_>::invoke
+src/scxml.rs #1: replace match guard tag(chart) == "scxml" with true in Loader<'_>::invoke
+src/scxml.rs #2: replace == with != in Loader<'_>::invoke
+src/session.rs #1: replace < with <= in Session<Q>::tick
+src/session.rs #1: replace <impl fmt::Debug for Session<Q>>::fmt -> fmt::Result with Ok(Default::default())
+src/store.rs #1: delete match arm StoreError::Database(e) in <impl std::error::Error for StoreError>::source
+src/store.rs #1: delete match arm StoreError::Engine(e) in <impl std::error::Error for StoreError>::source
+src/store.rs #1: delete match arm StoreError::Memory(e) in <impl std::error::Error for StoreError>::source
+src/store.rs #1: replace <impl fmt::Debug for Runtime<S>>::fmt -> fmt::Result with Ok(Default::default())
+src/store.rs #1: replace <impl std::error::Error for StoreError>::source -> Option<&(dyn std::error::Error +'static)> with None
+src/store/postgres.rs #1: replace <impl std::fmt::Debug for PostgresStore>::fmt -> std::fmt::Result with Ok(Default::default())
+src/store/sqlite.rs #1: replace > with == in SqliteStore::open
+src/store/sqlite.rs #1: replace > with >= in SqliteStore::open
+src/store/sqlite.rs #1: replace || with && in SqliteStore::open

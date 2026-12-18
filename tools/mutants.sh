@@ -11,8 +11,8 @@
 #
 # A bug "survives" when every test still passes with it. tools/mutants-baseline.txt lists
 # the survivors of the last full run, named without line numbers so that edits elsewhere
-# don't change them. The run prints new survivors and ones now caught, and exits with 1 if
-# there are new ones. The Postgres tests need a server (DATABASE_URL); without one this
+# don't change them. The run prints new survivors and ones now caught, and exits with 3 if
+# there are new ones (other failures exit with other codes). The Postgres tests need a server (DATABASE_URL); without one this
 # refuses to start, since bugs in the Postgres store would all seem to survive.
 #
 # Needs cargo-mutants 27.1.0: cargo install cargo-mutants --version 27.1.0 --locked
@@ -20,7 +20,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION=27.1.0
 BASELINE=tools/mutants-baseline.txt
-OUT=target/mutants
+OUT=target/mutants.out
 
 update=0
 args=()
@@ -63,4 +63,4 @@ cat "$OUT/caught.txt" "$OUT/timeout.txt" 2>/dev/null | name > "$OUT/caught-names
 new=$(comm -23 "$OUT/survivors.txt" "$OUT/baseline.txt")
 fixed=$(comm -12 "$OUT/baseline.txt" "$OUT/caught-names.txt")
 [ -n "$fixed" ] && { echo; echo "Now caught:"; echo "$fixed" | sed 's/^/  /'; }
-if [ -n "$new" ]; then echo; echo "New survivors:"; echo "$new" | sed 's/^/  /'; exit 1; fi
+if [ -n "$new" ]; then echo; echo "New survivors:"; echo "$new" | sed 's/^/  /'; exit 3; fi

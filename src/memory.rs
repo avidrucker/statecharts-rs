@@ -27,6 +27,14 @@ pub struct WorkingMemory {
     pub(crate) history: BTreeMap<String, BTreeSet<String>>,
     #[serde(default)]
     pub(crate) data_initialized: BTreeSet<String>,
+    /// Data that the start values set. With late binding, a state's own data is
+    /// initialized when it is entered, and must not overwrite these (W3C 6.4.3).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) given: BTreeSet<String>,
+    /// Invocations cancelled while their session ran, newest last. What such a session
+    /// sent before it was cancelled may still be in the queue, and is ignored (W3C 6.4.3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) cancelled: Vec<String>,
     #[serde(default)]
     pub(crate) invocations: BTreeMap<String, Invocation>,
     #[serde(default)]

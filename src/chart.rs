@@ -291,6 +291,10 @@ impl Chart {
                 Kind::Final if !n.invokes.is_empty() => {
                     return invalid("a final state cannot invoke");
                 }
+                // SCXML 3.4: a parallel's regions are states; a final there would end it early.
+                Kind::Final if n.parent.is_some_and(|p| self.nodes[p].kind == Kind::Parallel) => {
+                    return invalid("a final state cannot be a child of a parallel state");
+                }
                 Kind::Parallel if !n.initial.targets.is_empty() => {
                     return invalid("a parallel state enters every child and has no initial");
                 }

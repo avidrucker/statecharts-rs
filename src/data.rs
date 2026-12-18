@@ -70,7 +70,7 @@ impl DataModel for FlatDataModel {
 
 #[derive(Debug, PartialEq)]
 enum Segment<'a> {
-    Key(&'a str),
+    Key(Cow<'a, str>),
     Index(usize),
 }
 
@@ -80,20 +80,51 @@ pub(crate) fn is_identifier(s: &str) -> bool {
         && s.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '-'))
 }
 
+/// Splits `user.tags[0]` or `o["a.b"]` into keys and indexes. A key in brackets is a JSON
+/// string, so it may hold any character, a dot too.
 fn parse_path(location: &str) -> Result<Vec<Segment<'_>>, ExecError> {
     let bad = || ExecError::new(format!("invalid location {location:?}"));
+    let name_end = |s: &str| s.find(['.', '[']).unwrap_or(s.len());
     let mut out = Vec::new();
-    for part in location.split('.') {
-        let (key, mut rest) = part.split_at(part.find('[').unwrap_or(part.len()));
-        if !is_identifier(key) {
-            return Err(bad());
-        }
-        out.push(Segment::Key(key));
-        while !rest.is_empty() {
-            let inner = rest.strip_prefix('[').ok_or_else(bad)?;
+    let mut rest = location;
+    let mut expect_name = true;
+    while expect_name || !rest.is_empty() {
+        if expect_name {
+            let (key, after) = rest.split_at(name_end(rest));
+            if !is_identifier(key) {
+                return Err(bad());
+            }
+            out.push(Segment::Key(Cow::Borrowed(key)));
+            rest = after;
+            expect_name = false;
+        } else if let Some(after) = rest.strip_prefix('.') {
+            rest = after;
+            expect_name = true;
+        } else if let Some(inner) = rest.strip_prefix("[\"") {
+            // The closing quote is the first one that no backslash escapes.
+            let mut end = None;
+            let mut escaped = false;
+            for (i, c) in inner.char_indices() {
+                match c {
+                    _ if escaped => escaped = false,
+                    '\\' => escaped = true,
+                    '"' => {
+                        end = Some(i);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let end = end.ok_or_else(bad)?;
+            let key: String = serde_json::from_str(&rest[1..end + 3]).map_err(|_| bad())?;
+            out.push(Segment::Key(Cow::Owned(key)));
+            rest = inner[end + 1..].strip_prefix(']').ok_or_else(bad)?;
+        } else if let Some(inner) = rest.strip_prefix('[') {
             let close = inner.find(']').ok_or_else(bad)?;
             out.push(Segment::Index(inner[..close].parse().map_err(|_| bad())?));
             rest = &inner[close + 1..];
+        } else {
+            return Err(bad());
         }
     }
     Ok(out)
@@ -111,10 +142,10 @@ pub fn get_path<'a>(data: &'a Data, location: &str) -> Option<&'a Value> {
     let Some(Segment::Key(first)) = segments.next() else {
         return None;
     };
-    let mut cur = data.get(*first)?;
+    let mut cur = data.get(first.as_ref())?;
     for s in segments {
         cur = match s {
-            Segment::Key(k) => cur.get(*k)?,
+            Segment::Key(k) => cur.get(k.as_ref())?,
             Segment::Index(i) => cur.get(*i)?,
         };
     }
@@ -129,7 +160,7 @@ pub fn set_path(data: &mut Data, location: &str, value: Value) -> Result<(), Exe
     let Some(Segment::Key(first)) = segments.next() else {
         return Err(fail("empty location"));
     };
-    let mut cur = data.entry(first).or_insert(Value::Null);
+    let mut cur = data.entry(first.into_owned()).or_insert(Value::Null);
     for s in segments {
         cur = match s {
             Segment::Key(k) => {
@@ -137,7 +168,7 @@ pub fn set_path(data: &mut Data, location: &str, value: Value) -> Result<(), Exe
                     *cur = Value::Object(Map::new());
                 }
                 let map = cur.as_object_mut().ok_or_else(|| fail("not an object"))?;
-                map.entry(k).or_insert(Value::Null)
+                map.entry(k.into_owned()).or_insert(Value::Null)
             }
             Segment::Index(i) => {
                 let list = cur.as_array_mut().ok_or_else(|| fail("not an array"))?;
@@ -159,20 +190,20 @@ pub fn delete_path(data: &mut Data, location: &str) -> Result<(), ExecError> {
     let mut segments = path.into_iter();
     let Some(Segment::Key(first)) = segments.next() else {
         if let Some(Segment::Key(k)) = last {
-            data.remove(k);
+            data.remove(k.as_ref());
         }
         return Ok(());
     };
-    let mut cur = data.get_mut(first);
+    let mut cur = data.get_mut(first.as_ref());
     for s in segments {
         cur = cur.and_then(|v| match s {
-            Segment::Key(k) => v.get_mut(k),
+            Segment::Key(k) => v.get_mut(k.as_ref()),
             Segment::Index(i) => v.get_mut(i),
         });
     }
     match (cur, last) {
         (Some(Value::Object(m)), Some(Segment::Key(k))) => {
-            m.remove(k);
+            m.remove(k.as_ref());
         }
         (Some(Value::Array(a)), Some(Segment::Index(i))) if i < a.len() => {
             a.remove(i);

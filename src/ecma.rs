@@ -54,16 +54,24 @@ impl ExecutionModel for EcmaModel {
         let mut data = ctx.data.clone();
         let mut ops = Vec::new();
         for s in parse_script(source)? {
-            let value = eval(&s.value, &Context { data: &data, ..*ctx })?;
-            let value = match s.op {
-                None => value,
-                Some(op) => {
-                    let old = get_path(&data, &s.location).cloned().unwrap_or(Value::Null);
-                    binary(op, &old, &value)?
+            if s.declare_only && get_path(&data, &s.location).is_some() {
+                continue; // `var x;` keeps the value that x has
+            }
+            let step = (|| {
+                let value = eval(&s.value, &Context { data: &data, ..*ctx })?;
+                match s.op {
+                    None => Ok(value),
+                    Some(op) => {
+                        let old = get_path(&data, &s.location).cloned().unwrap_or(Value::Null);
+                        binary(op, &old, &value)
+                    }
                 }
-            };
-            set_path(&mut data, &s.location, value.clone())?;
-            ops.push(Op::Assign(s.location, value));
+            })()
+            .and_then(|value| set_path(&mut data, &s.location, value.clone()).map(|()| value));
+            match step {
+                Ok(value) => ops.push(Op::Assign(s.location, value)),
+                Err(e) => return Err(e.with_done(ops)),
+            }
         }
         Ok(ops)
     }
@@ -272,6 +280,8 @@ struct Statement {
     location: String,
     op: Option<BinOp>,
     value: Ast,
+    /// `var x;` with no value: x becomes undefined only if it isn't there yet.
+    declare_only: bool,
 }
 
 struct Parser {
@@ -369,9 +379,19 @@ impl Parser {
             loop {
                 let location = self.variable()?;
                 if self.eat("=") {
-                    out.push(Statement { location, op: None, value: self.ternary()? });
+                    out.push(Statement {
+                        location,
+                        op: None,
+                        value: self.ternary()?,
+                        declare_only: false,
+                    });
                 } else {
-                    out.push(Statement { location, op: None, value: Ast::Lit(Value::Null) });
+                    out.push(Statement {
+                        location,
+                        op: None,
+                        value: Ast::Lit(Value::Null),
+                        declare_only: true,
+                    });
                 }
                 if !self.eat(",") {
                     return Ok(());
@@ -388,7 +408,7 @@ impl Parser {
             } else if self.eat("[") {
                 location = match self.next() {
                     Tok::Num(n) if n >= 0.0 && n.fract() == 0.0 => format!("{location}[{n}]"),
-                    Tok::Str(s) => format!("{location}.{s}"),
+                    Tok::Str(s) => format!("{location}[{}]", Value::String(s)),
                     t => return Err(format!("script: unsupported index {t:?}").into()),
                 };
                 self.expect("]")?;
@@ -408,7 +428,7 @@ impl Parser {
             Tok::Punct("--") => (Some(BinOp::Sub), one()),
             t => return Err(format!("script: only assignments are supported, found {t:?}").into()),
         };
-        out.push(Statement { location, op, value });
+        out.push(Statement { location, op, value, declare_only: false });
         Ok(())
     }
 
@@ -779,9 +799,15 @@ fn binary(op: BinOp, a: &Value, b: &Value) -> Result<Value> {
     }
 }
 
+/// The array index that a key names, as in JavaScript: by its text, so `a[-0]` and
+/// `a['1']` are elements, and `a[true]`, `a['']` and `a['01']` are not.
 fn index(v: &Value) -> Option<usize> {
-    let n = to_number(v)?;
-    (n >= 0.0 && n.fract() == 0.0).then_some(n as usize)
+    let name = to_string(v);
+    let canonical = !name.is_empty()
+        && name.len() <= 15
+        && name.bytes().all(|b| b.is_ascii_digit())
+        && (name == "0" || !name.starts_with('0'));
+    canonical.then(|| name.parse().ok()).flatten()
 }
 
 // ---- Evaluation ----------------------------------------------------------
@@ -1004,7 +1030,13 @@ fn string_method(s: &str, name: &str, args: &[Value]) -> Result<Value> {
             text(&all[a.min(b)..a.max(b)])?
         }
         "split" => {
-            let limit = second.and_then(to_number).map_or(usize::MAX, |n| n as usize);
+            // ToUint32, so -1 means no limit.
+            let limit = match second {
+                None | Some(Value::Null) => usize::MAX,
+                Some(v) => to_number(v)
+                    .filter(|n| n.is_finite())
+                    .map_or(0, |n| (n.trunc().rem_euclid(4294967296.0)) as usize),
+            };
             let parts: Vec<Value> = match args.first() {
                 None => vec![s.into()],
                 Some(by) if to_string(by).is_empty() => {

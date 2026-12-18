@@ -18,12 +18,20 @@ pub struct ExecError {
     /// Human-readable cause, available as `_event.data.message`.
     pub message: String,
     pub(crate) send_id: Option<String>,
+    pub(crate) done: Vec<Op>,
 }
 
 impl ExecError {
     /// Build an error from a message.
     pub fn new(message: impl Into<String>) -> Self {
-        ExecError { message: message.into(), send_id: None }
+        ExecError { message: message.into(), send_id: None, done: Vec::new() }
+    }
+
+    /// Changes that a script made before it failed. They take effect, as the statements
+    /// before a failing one do in JavaScript.
+    pub fn with_done(mut self, done: Vec<Op>) -> Self {
+        self.done = done;
+        self
     }
 }
 

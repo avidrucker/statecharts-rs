@@ -273,6 +273,8 @@ impl Machine {
             data: Data::new(),
             history: BTreeMap::new(),
             data_initialized: BTreeSet::new(),
+            given: BTreeSet::new(),
+            cancelled: Vec::new(),
             invocations: BTreeMap::new(),
             next_id: 0,
             output: Value::Null,
@@ -444,6 +446,7 @@ impl<'a> Run<'a> {
         for (k, v) in overrides {
             // An invoked chart ignores values it does not declare.
             if !is_child || self.mem.data.contains_key(&k) {
+                self.mem.given.insert(k.clone());
                 self.mem.data.insert(k, v);
             }
         }
@@ -477,6 +480,12 @@ impl<'a> Run<'a> {
 
     fn external_event(&mut self, event: Event) -> Result<()> {
         let chart = self.chart;
+        if event.invoke_id.as_ref().is_some_and(|id| {
+            self.mem.cancelled.contains(id) && !self.mem.invocations.contains_key(id)
+        }) {
+            // W3C 6.4.3: once an invocation is cancelled, ignore what its session sends.
+            return Ok(());
+        }
         self.event = Some(event.clone());
         if let Some(id) = &event.invoke_id {
             if let Some(inv) = self.mem.invocations.get_mut(id) {
@@ -873,6 +882,14 @@ impl<'a> Run<'a> {
         if op.location().starts_with('_') {
             return Err(ExecError::new(format!("{:?} is read-only", op.location())));
         }
+        if let Op::Assign(location, value) = op {
+            let room = MAX_DEPTH.saturating_sub(location.matches(['.', '[']).count());
+            if too_deep(value, room) {
+                return Err(ExecError::new(format!(
+                    "{location:?}: data may be nested at most {MAX_DEPTH} levels deep"
+                )));
+            }
+        }
         self.machine.data_model.apply(&mut self.mem.data, op)
     }
 
@@ -883,6 +900,9 @@ impl<'a> Run<'a> {
             return;
         }
         for (location, value) in data {
+            if self.mem.given.contains(root_key(location)) {
+                continue; // the parent's <param> or the start data wins
+            }
             let result =
                 self.eval(value).and_then(|v| self.apply(&Op::Assign(location.clone(), v)));
             if let Err(e) = result {
@@ -904,6 +924,16 @@ impl<'a> Run<'a> {
     }
 
     fn payload(&mut self, p: &Payload) -> std::result::Result<Value, ExecError> {
+        let value = self.payload_value(p)?;
+        if too_deep(&value, MAX_DEPTH) {
+            return Err(ExecError::new(format!(
+                "event data may be nested at most {MAX_DEPTH} levels deep"
+            )));
+        }
+        Ok(value)
+    }
+
+    fn payload_value(&mut self, p: &Payload) -> std::result::Result<Value, ExecError> {
         if let Some(content) = &p.content {
             return self.eval(content);
         }
@@ -972,8 +1002,18 @@ impl<'a> Run<'a> {
                 }
             }
             Action::ScriptSource(s) => {
-                for op in self.with_context(|c| self.machine.execution_model.run_script(s, c))? {
-                    self.apply(&op)?;
+                match self.with_context(|c| self.machine.execution_model.run_script(s, c)) {
+                    Ok(ops) => {
+                        for op in ops {
+                            self.apply(&op)?;
+                        }
+                    }
+                    Err(mut e) => {
+                        for op in std::mem::take(&mut e.done) {
+                            self.apply(&op)?;
+                        }
+                        return Err(e);
+                    }
                 }
             }
             Action::Assign { location, value } => {
@@ -1056,7 +1096,8 @@ impl<'a> Run<'a> {
     }
 
     fn next_id(&mut self) -> u64 {
-        self.mem.next_id += 1;
+        // Wraps rather than panics on a counter read from stored memory.
+        self.mem.next_id = self.mem.next_id.wrapping_add(1);
         self.mem.next_id
     }
 
@@ -1192,6 +1233,7 @@ impl<'a> Run<'a> {
         let invocation = |child| Invocation { state: state_id.clone(), index, child, done: false };
 
         if self.machine.host_invocations.contains(&kind) {
+            self.mem.cancelled.retain(|x| *x != invoke_id); // a new instance
             self.mem.invocations.insert(invoke_id.clone(), invocation(None));
             self.effects.push(Effect::StartInvocation {
                 session: self.mem.session_id.clone(),
@@ -1238,6 +1280,8 @@ impl<'a> Run<'a> {
             data: Data::new(),
             history: BTreeMap::new(),
             data_initialized: BTreeSet::new(),
+            given: BTreeSet::new(),
+            cancelled: Vec::new(),
             invocations: BTreeMap::new(),
             next_id: 0,
             output: Value::Null,
@@ -1249,6 +1293,7 @@ impl<'a> Run<'a> {
         })?;
         let step = run.finish();
         let child = Child { chart: chart_ref, memory: Box::new(step.memory) };
+        self.mem.cancelled.retain(|x| *x != invoke_id); // a new instance
         self.mem.invocations.insert(invoke_id.clone(), invocation(Some(child)));
         self.effects.extend(step.effects);
         self.report_if_done(&invoke_id);
@@ -1327,6 +1372,11 @@ impl<'a> Run<'a> {
         for id in ids {
             let inv = &self.mem.invocations[&id];
             if !inv.done {
+                self.mem.cancelled.retain(|x| *x != id);
+                self.mem.cancelled.push(id.clone());
+                if self.mem.cancelled.len() > CANCELLED_KEPT {
+                    self.mem.cancelled.remove(0);
+                }
                 if inv.child.is_some() {
                     // A chart that fails to load has nothing left to clean up.
                     let effects = self
@@ -1348,6 +1398,23 @@ impl<'a> Run<'a> {
             }
             self.mem.invocations.remove(&id);
         }
+    }
+}
+
+/// How many cancelled invocations a session remembers, to ignore what they still had in the
+/// queue. Such events come soon after the cancel, so a few are enough.
+const CANCELLED_KEPT: usize = 16;
+
+/// Deepest nesting that data may have. Stored memory and events are JSON, which serde_json
+/// reads only up to 128 levels deep; the rest is room for the documents around the data.
+const MAX_DEPTH: usize = 100;
+
+/// Whether `v` is nested more than `room` levels deep. Recursion stops at `room`.
+fn too_deep(v: &Value, room: usize) -> bool {
+    match v {
+        Value::Array(a) => room == 0 || a.iter().any(|x| too_deep(x, room - 1)),
+        Value::Object(m) => room == 0 || m.values().any(|x| too_deep(x, room - 1)),
+        _ => false,
     }
 }
 

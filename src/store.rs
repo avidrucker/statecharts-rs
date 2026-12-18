@@ -334,7 +334,7 @@ impl<S: Store> Runtime<S> {
     /// Deliver one event. Returns whether it succeeded, or `None` if nothing is due.
     pub fn deliver_next(&mut self) -> Result<Option<bool>> {
         let now = self.clock.now_ms();
-        let Runtime { store, machines, observer, max_attempts, backoff, .. } = self;
+        let Runtime { store, machines, observer, max_attempts, backoff, clock } = self;
         let mut delivered = false;
         let found = store.deliver(now, &mut |d| {
             let error = match advance(machines, d, now) {
@@ -352,7 +352,8 @@ impl<S: Store> Runtime<S> {
                 return Outcome::Dead(error);
             }
             let wait = backoff.saturating_mul(1 << (attempt - 1).min(30)).min(MAX_BACKOFF);
-            Outcome::Retry(now.saturating_add(millis(wait).max(1)))
+            // From now, not from when the delivery began: a slow failure still gets its pause.
+            Outcome::Retry(clock.now_ms().max(now).saturating_add(millis(wait).max(1)))
         })?;
         Ok(found.then_some(delivered))
     }

@@ -118,6 +118,8 @@ on_each! {
     a_crash_loses_nothing_and_repeats_nothing
     a_session_needs_a_new_id_and_an_event_a_session
     failures_are_spaced_out_and_counted
+    a_quick_failure_waits_the_retry_delay
+    the_retry_delay_counts_from_the_failure
     many_workers_keep_every_sessions_order
     one_session_does_not_hold_up_another
     removing_a_session_removes_its_events
@@ -354,6 +356,38 @@ fn failures_are_spaced_out_and_counted<D: Db>(db: &D) {
     assert_eq!(request.event.name, "loop");
     assert!(d.error.contains("50"), "{}", d.error);
     assert_eq!(seen(&mut rt, "s"), json!([7]));
+}
+
+/// When a failed delivery may be tried again: (the time it failed, its next due time).
+/// Handling `slow` takes 5 seconds; both events then fail.
+fn retry_after<D: Db>(db: &D, event: &str) -> (u64, Option<u64>) {
+    let clock = ManualClock::new();
+    let slow = clock.clone();
+    let chart = statechart()
+        .child(state("a").on("fast", "l").transition(on("slow").target("l").when(move |_| {
+            slow.advance(Duration::from_secs(5));
+            true
+        })))
+        .child(state("l").transition(eventless().target("l")))
+        .build()
+        .unwrap();
+    let m = Arc::new(Machine::new(chart).max_steps(50));
+    let mut rt = runtime(db, &clock, &m).max_attempts(4).backoff(Duration::from_millis(100));
+    rt.start("c", options("s")).unwrap();
+    rt.send("s", event).unwrap();
+    assert_eq!(rt.deliver_next().unwrap(), Some(false));
+    assert_eq!(rt.deliver_next().unwrap(), None, "too soon to try again");
+    (clock.now_ms(), rt.next_due().unwrap())
+}
+
+/// Control: a failure that takes no time is tried again 100 ms later.
+fn a_quick_failure_waits_the_retry_delay<D: Db>(db: &D) {
+    assert_eq!(retry_after(db, "fast"), (0, Some(100)));
+}
+
+/// A failure 5 seconds into a delivery still waits the whole delay after it.
+fn the_retry_delay_counts_from_the_failure<D: Db>(db: &D) {
+    assert_eq!(retry_after(db, "slow"), (5_000, Some(5_100)));
 }
 
 fn a_session_needs_a_new_id_and_an_event_a_session<D: Db>(db: &D) {

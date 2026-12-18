@@ -37,6 +37,9 @@ if [ "$have" != "$VERSION" ]; then
   exit 2
 fi
 export REQUIRE_POSTGRES=1
+# Some bugs make a test allocate without end. With this cap such a test fails, so the bug counts
+# as caught, instead of the machine running out of memory. MUTANTS_MEMORY_KB=unlimited turns it off.
+ulimit -v "${MUTANTS_MEMORY_KB:-4194304}"
 
 mkdir -p target
 status=0

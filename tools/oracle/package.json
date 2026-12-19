@@ -1,0 +1,9 @@
+{
+  "name": "statecharts-oracle",
+  "private": true,
+  "description": "Runs fulcrologic/statecharts on nbb to compare it with the ports",
+  "license": "MIT",
+  "dependencies": {
+    "nbb": "1.6.215"
+  }
+}

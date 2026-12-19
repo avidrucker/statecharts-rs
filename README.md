@@ -85,6 +85,9 @@ cargo run --example run_scxml -- examples/traffic_light.scxml
 
 ## Tests
 
+Every test says why it exists in a header: the rule and its source, Given, When, Then, and the
+defect it catches. `TESTING.md` defines it, and CI checks it.
+
 - **W3C suite:** 158 of the 159 mandatory automated ecmascript tests pass. Test 224 fails
   because its guard is an inline JavaScript function, which the expression subset lacks.
 - **Clojure specs:** history, parallel, internal transition and document order specs, ported
@@ -108,7 +111,6 @@ cargo run --example run_scxml -- examples/traffic_light.scxml
 - `assign` to an undeclared location is an error. Scripts may create new keys.
 - Late data binding, `error.communication`, `_ioprocessors` and inline child charts are
   supported.
-- A finished session keeps its last configuration, so you can see which final state it reached.
 - Charts are validated when built: unknown targets, impossible target combinations and so on.
 
 ## Differences from JavaScript

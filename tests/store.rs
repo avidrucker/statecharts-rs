@@ -171,6 +171,14 @@ fn seen<S: Store>(rt: &mut Runtime<S>, id: &str) -> Value {
     rt.memory(id).unwrap().unwrap().data()["seen"].clone()
 }
 
+/// Rule: src/store.rs, module docs: with several workers on one database, a session's events MUST be delivered one
+///   at a time, in order.
+/// Given: each store; 4 sessions with events 0 to 19 each, interleaved; each delivery takes
+///   1 ms.
+/// When: 6 workers, each with its own connection, tick until nothing is due.
+/// Then: 80 events were delivered; every session saw [0..19] in order; no dead letters.
+/// Kind: project
+/// Catches: two deliveries of one session at once, which loses or reorders an update.
 fn many_workers_keep_every_sessions_order<D: Db>(db: &D) {
     const SESSIONS: usize = 4;
     const EVENTS: usize = 20;
@@ -203,7 +211,16 @@ fn many_workers_keep_every_sessions_order<D: Db>(db: &D) {
     assert_eq!(rt.dead_letters().unwrap(), []);
 }
 
-/// The worker dies in the middle of an action, after the chart changed data and sent an event.
+/// Rule: src/store.rs, module docs: one delivery MUST be one transaction, so a worker that dies during an action MUST
+///   leave the data and the queue as they were, and the event MUST be delivered at once by the
+///   next worker, as its first attempt.
+/// Given: each store; e adds 1 to n, sends echo (which adds 1 to echoes), then panics while the
+///   crash flag is set; e is queued for s.
+/// When: a worker ticks and panics; the flag is cleared; another tick runs, and one more.
+/// Then: after the panic the data is {n: 0, echoes: 0}; the next tick delivers 2 and the data
+///   is {n: 1, echoes: 1}; the last tick delivers 0 and nothing is due.
+/// Kind: project
+/// Catches: a partial commit (n changed, echo lost) or a lease that makes the next worker wait.
 fn a_crash_loses_nothing_and_repeats_nothing<D: Db>(db: &D) {
     let crash = Arc::new(Mutex::new(true));
     let dies = crash.clone();
@@ -237,6 +254,12 @@ fn a_crash_loses_nothing_and_repeats_nothing<D: Db>(db: &D) {
     assert_eq!((rt.tick().unwrap(), rt.next_due().unwrap()), (0, None));
 }
 
+/// Rule: src/store.rs, module docs: other sessions MUST NOT wait for a session whose event fails.
+/// Given: each store; bad has loop (never settles) then event 1 queued; good has event 2.
+/// When: one tick runs.
+/// Then: it delivers 1; bad saw [] and good saw [2].
+/// Kind: project
+/// Catches: a queue that stops at the first failure.
 fn one_session_does_not_hold_up_another<D: Db>(db: &D) {
     // Only Postgres can deliver two at once, so this holds one up by a failure instead.
     let (clock, m) = (ManualClock::new(), collector(|| {}));
@@ -251,7 +274,15 @@ fn one_session_does_not_hold_up_another<D: Db>(db: &D) {
     assert_eq!((seen(&mut rt, "bad"), seen(&mut rt, "good")), (json!([]), json!([2])));
 }
 
-/// SQLite has one writer at a time, so there the others do wait.
+/// Rule: src/store.rs, module docs: on Postgres, while one worker is inside an action of a session, other workers
+///   MUST deliver other sessions' events, and sending to the busy session MUST NOT wait.
+/// Given: Postgres (skipped without it; a failure with REQUIRE_POSTGRES); session one with slow
+///   (which blocks in its action) then fast queued; session two with fast queued.
+/// When: a worker starts slow and blocks; meanwhile the test ticks and sends later to one.
+/// Then: the tick delivers 1 (two's fast), the send succeeds, one is not in b and two is; after
+///   the blocked action ends, one is in b.
+/// Kind: project
+/// Catches: a claim that locks the table, or waits on the busy session's row.
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres_workers_pass_over_a_busy_session() {
@@ -294,6 +325,13 @@ fn postgres_workers_pass_over_a_busy_session() {
     assert!(in_b(&mut rt, "one"));
 }
 
+/// Rule: src/store.rs, module docs: when a session ends, its pending events MUST be removed.
+/// Given: each store; s in a, which sent t with a delay of 1 s; later is queued for 1 s; end is
+///   queued now and leads to final z.
+/// When: one tick runs.
+/// Then: it delivers 1, and nothing is due.
+/// Kind: project
+/// Catches: timers of an ended session left in the queue, delivered to a session that is gone.
 fn a_finished_session_leaves_no_events<D: Db>(db: &D) {
     let chart = statechart()
         .child(state("a").on_entry(send("t").delay(1000)).on("end", "z"))
@@ -307,7 +345,16 @@ fn a_finished_session_leaves_no_events<D: Db>(db: &D) {
     assert_eq!((rt.tick().unwrap(), rt.next_due().unwrap()), (1, None));
 }
 
-/// A NUL character ends a text in Postgres. In data it is escaped, but not in an id.
+/// Rule: src/store.rs, module docs: data and send ids with NUL, quotes, backslashes, accents, emoji and a BOM MUST be
+///   stored as they are; an id with NUL, which Postgres cannot store as text, MUST be refused as
+///   a failed delivery.
+/// Given: each store; max_attempts 1; data text with those characters; good sends t with id
+///   "' 😀" and that text as data after 1 s; cancel cancels that id; bad sends with id "a\0b".
+/// When: good, cancel and bad are sent, with a tick after each.
+/// Then: the text reads back the same; good delivers 1 and the timer is due at 1000 ms; cancel
+///   delivers 1 and nothing is due; bad delivers 0, and its dead letter mentions "NUL".
+/// Kind: project
+/// Catches: unescaped characters that corrupt or lose data, or a NUL id that breaks the queue.
 fn odd_characters_are_stored_or_refused<D: Db>(db: &D) {
     let text = "\0 ' \" \\ é \u{1F600} \u{feff}";
     let chart = statechart()
@@ -332,6 +379,17 @@ fn odd_characters_are_stored_or_refused<D: Db>(db: &D) {
     assert!(rt.dead_letters().unwrap()[0].error.contains("NUL"));
 }
 
+/// Rule: src/store.rs, module docs: a failed delivery MUST be tried again after a growing delay (100, 200, 400 ms here)
+///   while the session's later events wait; after max_attempts it MUST move to dead letters,
+///   and the session MUST go on at once.
+/// Given: each store; max_attempts 4, backoff 100 ms; s has loop (never settles) then event 7.
+/// When: deliver_next runs at each due time 100, 300 and 700 ms, and once 1 ms before each.
+/// Then: each attempt fails and the next event waits; nothing is delivered before a due time;
+///   after the 4th failure the dead letter for s has 4 attempts, time 700, event loop and an
+///   error mentioning 50 (the step limit); then event 7 is delivered, and s saw [7].
+/// Kind: project
+/// Catches: retries at once, a delay that does not grow, the wrong cap, or a later event that
+///   overtakes.
 fn failures_are_spaced_out_and_counted<D: Db>(db: &D) {
     let (clock, m) = (ManualClock::new(), collector(|| {}));
     let mut rt = runtime(db, &clock, &m).max_attempts(4).backoff(Duration::from_millis(100));
@@ -380,16 +438,36 @@ fn retry_after<D: Db>(db: &D, event: &str) -> (u64, Option<u64>) {
     (clock.now_ms(), rt.next_due().unwrap())
 }
 
-/// Control: a failure that takes no time is tried again 100 ms later.
+/// Rule: src/store.rs, module docs: a failed delivery MUST be tried again only after the retry delay.
+/// Given: each store; backoff 100 ms; fast fails at once, at time 0.
+/// When: deliver_next runs, and again at once.
+/// Then: the second gets nothing; the failure was at 0 and the next due time is 100.
+/// Kind: project
+/// Catches: a fix for slow failures that changes quick ones (control arm).
 fn a_quick_failure_waits_the_retry_delay<D: Db>(db: &D) {
     assert_eq!(retry_after(db, "fast"), (0, Some(100)));
 }
 
-/// A failure 5 seconds into a delivery still waits the whole delay after it.
+/// Rule: src/store.rs, module docs: the retry delay MUST count from the failure, not from the start of the delivery.
+/// Given: each store; backoff 100 ms; slow advances the clock 5 s before it fails.
+/// When: deliver_next runs, and again at once.
+/// Then: the second gets nothing; the failure was at 5,000 and the next due time is 5,100.
+/// Kind: project
+/// Catches: a delay counted from the claim, so a slow failure is retried at once.
 fn the_retry_delay_counts_from_the_failure<D: Db>(db: &D) {
     assert_eq!(retry_after(db, "slow"), (5_000, Some(5_100)));
 }
 
+/// Rule: README.md, Differences from statecharts-py: starting a session MUST name a known chart
+///   and an unused id (or generate one); sending MUST name a known session.
+/// Given: each store; chart c.
+/// When: x is started; s is started and gets event 1; s is started again; t gets e; a session
+///   starts without an id; event 2 is sent to s after 5 ms.
+/// Then: UnknownChart for x; "s"; SessionExists for the second s, which still saw [1];
+///   UnknownSession for t, and no t is stored; the generated session exists; a tick delivers 0
+///   and the next due time is 5.
+/// Kind: project
+/// Catches: a second start that overwrites a session, or events queued for unknown sessions.
 fn a_session_needs_a_new_id_and_an_event_a_session<D: Db>(db: &D) {
     let (clock, m) = (ManualClock::new(), collector(|| {}));
     let mut rt = runtime(db, &clock, &m);
@@ -407,6 +485,13 @@ fn a_session_needs_a_new_id_and_an_event_a_session<D: Db>(db: &D) {
     assert_eq!((rt.tick().unwrap(), rt.next_due().unwrap()), (0, Some(5)));
 }
 
+/// Rule: src/store.rs, module docs: removing a session MUST remove its queued events, so a new session with the same
+///   id does not receive them.
+/// Given: each store; s and t each with event 1 queued.
+/// When: s is removed; a tick runs; s is started again and a tick runs.
+/// Then: s is gone; the first tick delivers 1 (t's); the second delivers 0, and the new s saw [].
+/// Kind: project
+/// Catches: orphan events left in the queue and delivered to a later session.
 fn removing_a_session_removes_its_events<D: Db>(db: &D) {
     let (clock, m) = (ManualClock::new(), collector(|| {}));
     let mut rt = runtime(db, &clock, &m);
@@ -421,6 +506,15 @@ fn removing_a_session_removes_its_events<D: Db>(db: &D) {
     assert_eq!((rt.tick().unwrap(), seen(&mut rt, "s")), (0, json!([])));
 }
 
+/// Rule: src/store.rs, module docs: an event whose session memory cannot be read, or whose chart is not registered,
+///   MUST be a failed delivery of that event, and MUST NOT stop other sessions.
+/// Given: each store; max_attempts 1; session memory with memory "{", session chart with chart
+///   "gone", each with e queued; good with event 1.
+/// When: one tick runs.
+/// Then: it delivers 1; the dead letters' errors contain "unreadable" and "\"gone\""; reading
+///   memory gives StoreError::Memory.
+/// Kind: project
+/// Catches: a load error that escapes tick and blocks the queue.
 fn unreadable_rows_are_failures_of_their_event<D: Db>(db: &D) {
     let (clock, m) = (ManualClock::new(), collector(|| {}));
     let mut rt = runtime(db, &clock, &m).max_attempts(1);
@@ -437,6 +531,12 @@ fn unreadable_rows_are_failures_of_their_event<D: Db>(db: &D) {
     assert!(matches!(rt.memory("memory"), Err(StoreError::Memory(_))));
 }
 
+/// Rule: src/store.rs, module docs: several workers MUST be able to open a new database at the same moment.
+/// Given: each store, with no tables yet.
+/// When: 8 threads, released together, each open the store.
+/// Then: none panics.
+/// Kind: project
+/// Catches: CREATE TABLE races that fail for the losers.
 fn workers_may_create_the_tables_at_once<D: Db>(db: &D) {
     let start = Barrier::new(8);
     std::thread::scope(|scope| {
@@ -464,20 +564,40 @@ fn open_while_locked(lock: &str) {
     });
 }
 
-/// SQLite itself waits for this lock.
+/// Rule: src/store/sqlite.rs: opening a SQLite store MUST wait while another connection holds a
+///   lock on the file.
+/// Given: another connection has created the file and holds BEGIN EXCLUSIVE.
+/// When: SqliteStore::open runs in a thread; after 200 ms the other commits.
+/// Then: it had not finished after 200 ms, and then opened.
+/// Kind: project
+/// Catches: a fix for write locks that breaks this case (control arm).
 #[cfg(feature = "sqlite")]
 #[test]
 fn control_opening_waits_for_an_exclusive_lock() {
     open_while_locked("EXCLUSIVE");
 }
 
-/// For this one it doesn't, when the file changes to write-ahead logging.
+/// Rule: src/store/sqlite.rs: opening MUST also wait while another connection holds a write
+///   lock, when opening switches the file to write-ahead logging.
+/// Given: another connection has created the file and holds BEGIN IMMEDIATE.
+/// When: SqliteStore::open runs in a thread; after 200 ms the other commits.
+/// Then: it had not finished after 200 ms, and then opened.
+/// Kind: project
+/// Catches: PRAGMA journal_mode=WAL failing at once with "database is locked".
 #[cfg(feature = "sqlite")]
 #[test]
 fn prove_opening_waits_for_a_write_lock() {
     open_while_locked("IMMEDIATE");
 }
 
+/// Rule: src/store.rs, module docs: effects of a delivery (starting a host invocation, a <log>) MUST reach on_effect
+///   only when the delivery succeeds.
+/// Given: each store; max_attempts 1; go enters busy, which invokes host job j; done.invoke.j
+///   enters done, which logs "label"; loop enters l, which logs "never" and never settles.
+/// When: go, loop and done.invoke.j are queued, and one tick runs.
+/// Then: the effects are ["start j", "label"].
+/// Kind: project
+/// Catches: effects of a failed delivery reported to the host.
 fn effects_reach_the_host<D: Db>(db: &D) {
     let chart = statechart()
         .child(state("idle").on("go", "busy"))
@@ -511,6 +631,14 @@ fn effects_reach_the_host<D: Db>(db: &D) {
 
 // ---- The scenarios that all ports share ------------------------------------
 
+/// Rule: statecharts-py docs/guide/durability.md; tests/fixtures/storage_scenarios.json records
+///   what every durable store MUST do, for all ports.
+/// Given: each store; each scenario (at least 8), with its own clock hour and id prefix.
+/// When: its steps run, with a new runtime for each step.
+/// Then: every expect, dead and next_due step finds what the file says.
+/// Kind: project
+/// Catches: a store that differs from the shared scenarios: lost, repeated or reordered events,
+///   wrong retries or due times.
 #[cfg(feature = "scxml")]
 fn every_scenario<D: Db>(db: &D) {
     let file = std::fs::read_to_string("tests/fixtures/storage_scenarios.json").unwrap();
@@ -584,7 +712,15 @@ fn every_scenario<D: Db>(db: &D) {
     }
 }
 
-/// Each chart runs in memory, and in a database that is read back before every event.
+/// Rule: src/store.rs, module docs: a chart run in a database, read back before every event, MUST end as it does in
+///   memory.
+/// Given: each store; the 159 W3C charts (not sub-charts).
+/// When: each runs in memory, and in the store one delivery at a time, the clock jumping to the
+///   next due time.
+/// Then: configuration and running agree for every chart; 159 ran, and more than 20 stored a
+///   running child at some point.
+/// Kind: project
+/// Catches: anything the stored form loses or changes: states, data, timers, children.
 #[cfg(feature = "scxml")]
 fn every_w3c_chart_gives_the_same_result_when_stored<D: Db>(db: &D) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/w3c/cases");

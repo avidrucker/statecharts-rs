@@ -29,6 +29,15 @@ fn run(path: &Path, dir: &Path) -> Result<(), String> {
     }
 }
 
+/// Rule: W3C SCXML conformance suite (IRP): each mandatory automated ECMAScript test MUST
+///   reach <final id="pass">. README.md, Tests: all 159 except test224, whose guard is an
+///   inline JavaScript function, outside the expression subset.
+/// Given: the 159 vendored charts (not the sub-charts that they invoke), on a manual clock.
+/// When: each runs until idle.
+/// Then: 159 files are found; every chart except test224 ends in pass; test224 does not.
+/// Kind: standard
+/// Catches: any change that breaks a W3C test, and a fix that makes test224 pass while it is
+///   still listed as failing.
 #[test]
 fn w3c_conformance() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/w3c/cases");

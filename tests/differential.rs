@@ -30,14 +30,28 @@ fn observe(m: &WorkingMemory, seen: &mut usize) -> Expected {
     Expected { states, trace: new, running: m.is_running() }
 }
 
+/// Rule: README.md, Tests: on the recorded random charts, this engine MUST reach the same
+///   configuration, the same order of entries, exits and transition actions, and the same
+///   running flag as statecharts-py, after every event.
+/// Given: tests/fixtures/differential.json (80 charts), or the file DIFFERENTIAL_CASES names.
+/// When: each chart starts and takes its events.
+/// Then: after each step, states, trace and running equal the recorded ones.
+/// Kind: project
+/// Catches: any difference in selection, entry and exit order, or content order between the
+///   two ports.
 #[test]
 fn same_behavior_as_the_python_port() {
     compare(&std::env::var("DIFFERENTIAL_CASES").unwrap_or_else(|_| fixture("differential.json")));
 }
 
-/// Charts in which the order of transition content decides which states are reached.
-/// Each one ended in a different state in `statecharts-py` while it ran that content in
-/// selection order, so this fails if the order is wrong even where no trace is compared.
+/// Rule: W3C SCXML 3.13, Appendix D: transition content MUST run in document order; these charts
+///   reach different states when it does not.
+/// Given: tests/fixtures/order_sensitive.json, charts where raised events and writes that do not
+///   commute decide the next state; statecharts-py ran them in selection order and differed.
+/// When: each chart starts and takes its events.
+/// Then: after each step, states, trace and running equal the recorded ones.
+/// Kind: standard
+/// Catches: content run in selection order, even where the trace is not compared.
 #[test]
 fn same_states_where_the_order_of_content_matters() {
     compare(&fixture("order_sensitive.json"));

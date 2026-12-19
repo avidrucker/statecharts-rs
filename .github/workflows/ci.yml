@@ -30,6 +30,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
       - run: rustup default stable
       - run: cargo fmt --check
+      - run: python3 tools/check_test_headers.py tests src # TESTING.md
       - run: cargo clippy --all-targets --locked
       - run: cargo clippy --all-targets --locked --no-default-features
       - run: cargo test --locked

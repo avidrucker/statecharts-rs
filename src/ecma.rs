@@ -1103,6 +1103,15 @@ mod tests {
         run(|c| EcmaModel::default().evaluate(src, c)).unwrap_or_else(|e| panic!("{e}"))
     }
 
+    /// Rule: W3C SCXML B.2; ECMA-262: the evaluator MUST give JavaScript's value for arithmetic,
+    ///   string concatenation, comparisons, logical operators, ?:, typeof, in, In(), _event,
+    ///   _sessionid, arrays, object literals, Math, escapes and comments.
+    /// Given: n = 3, s = "abc", a = [1, 2], o = {k: ...}, u = null, event go with data x = 5, session
+    ///   sid, state s active; 27 expressions.
+    /// When: each is evaluated.
+    /// Then: each gives its value in the table.
+    /// Kind: standard
+    /// Catches: wrong precedence, coercion, or a missing operator or built-in.
     #[test]
     fn expressions() {
         for (src, want) in [
@@ -1138,6 +1147,14 @@ mod tests {
         }
     }
 
+    /// Rule: src/ecma.rs; README.md, Differences from JavaScript: syntax errors, undeclared names,
+    ///   properties of null, 1/0 (infinity), 'a' * 2 (NaN), unknown functions, assignment in an
+    ///   expression, and lone surrogates MUST be errors.
+    /// Given: 17 such sources.
+    /// When: each is evaluated.
+    /// Then: each is an error.
+    /// Kind: project
+    /// Catches: an evaluator that gives a value where the subset promises an error.
     #[test]
     fn errors() {
         for src in [
@@ -1163,6 +1180,14 @@ mod tests {
         }
     }
 
+    /// Rule: src/expr.rs: input with 100,000 nested openers, and a chain of 5000 operators, MUST be
+    ///   an error, and MUST NOT overflow the stack.
+    /// Given: "(", "[", "!", "-", "1+(", "a[", "typeof " each repeated 100,000 times; "1+" 5000
+    ///   times.
+    /// When: each is evaluated.
+    /// Then: each is an error.
+    /// Kind: project
+    /// Catches: a recursive parser without a depth or length limit.
     #[test]
     fn hostile_nesting_is_an_error_not_a_crash() {
         for src in ["(", "[", "!", "-", "1+(", "a[", "typeof "].map(|s| s.repeat(100_000)) {
@@ -1171,6 +1196,15 @@ mod tests {
         assert!(run(|c| EcmaModel::default().evaluate(&"1+".repeat(5000), c)).is_err());
     }
 
+    /// Rule: src/ecma.rs, run_script: a script MUST become Ops in order: var with and without a
+    ///   value, compound assignment, property writes, ++; calls, if, for, two statements on one
+    ///   line, and an assignment without a value MUST be errors.
+    /// Given: n = 3, o, a = [1, ...]; the script var x = n + 1, y; x *= 2; o.k = x; a[0]++ with a
+    ///   comment; and five bad scripts.
+    /// When: each is run.
+    /// Then: x = 4, y = null, x = 8, o.k = 8, a[0] = 2, in that order; each bad script is an error.
+    /// Kind: project
+    /// Catches: statements dropped, reordered, or unsupported ones accepted.
     #[test]
     fn scripts() {
         let ops = |src: &str| run(|c| EcmaModel::default().run_script(src, c));

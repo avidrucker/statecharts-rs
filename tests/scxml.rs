@@ -8,6 +8,15 @@ fn doc(body: &str) -> String {
     format!("<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" version=\"1.0\">{body}</scxml>")
 }
 
+/// Rule: W3C SCXML 5.3, 5.8: <data> MAY hold its value as content (JSON, or text with its
+///   whitespace normalized); a top-level <script> MUST run at start, and a <script> in a
+///   transition when it is taken.
+/// Given: data list = [1, 2], words = "  two\n words " as text, none empty; a top-level script
+///   total = list[0] + list[1]; a transition on add that adds _event.data.n and sets last.
+/// When: add is sent with n = 4.
+/// Then: the data is {list: [1, 2], words: "two words", none: null, total: 7, last: "add"}.
+/// Kind: standard
+/// Catches: content data read as raw text, or scripts skipped.
 #[test]
 fn inline_data_and_scripts() {
     let xml = doc("<datamodel>
@@ -27,6 +36,15 @@ fn inline_data_and_scripts() {
     assert_eq!(json!(s.data()), want);
 }
 
+/// Rule: src/scxml.rs: from_str MUST refuse a DTD (Xml), a root other than <scxml>, a <raise>
+///   without event, an unknown transition type or history type, nesting 500 deep (Invalid),
+///   unknown elements and <data src> without a base directory (Unsupported), and a document
+///   without states (Chart).
+/// Given: one document for each of those.
+/// When: from_str loads each.
+/// Then: each gives the LoadError variant named.
+/// Kind: project
+/// Catches: a loader that accepts a document it cannot run, or reports the wrong kind of error.
 #[test]
 fn bad_documents_are_refused() {
     let dtd = "<!DOCTYPE x [<!ENTITY a \"aaaa\">]><scxml><state id='&a;'/></scxml>";
@@ -48,6 +66,14 @@ fn bad_documents_are_refused() {
     assert!(matches!(from_str(&doc("")), Err(LoadError::Chart(_))));
 }
 
+/// Rule: src/scxml.rs: <data src> MUST be read only from the chart's directory and below; a
+///   path that leaves it, or an absolute path, MUST be refused.
+/// Given: inner/c.scxml, with inner/ok.txt holding {"a": 1} and secret.txt one level up.
+/// When: the chart loads src file:ok.txt, file:../secret.txt, the absolute path of secret.txt,
+///   and file:missing.txt.
+/// Then: ok.txt gives x = {a: 1}; the next two give Invalid; missing.txt gives Io.
+/// Kind: project
+/// Catches: a src that reads any file on the machine.
 #[test]
 fn files_outside_the_directory_are_refused() {
     let dir = std::env::temp_dir().join(format!("statecharts-test-{}", std::process::id()));
@@ -70,6 +96,14 @@ fn files_outside_the_directory_are_refused() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Rule: W3C SCXML 3.13. The SCXML loader MUST keep a transition's place in document order,
+///   also when it is written after a child state.
+/// Given: parallel p with r1, then r2 (its transition on e appends "r2 "), then p's own
+///   transition on e (appends "p ").
+/// When: e is sent.
+/// Then: t is "r2 p ".
+/// Kind: standard
+/// Catches: a loader that puts a state's transitions before its children.
 #[test]
 fn a_transition_after_a_child_state_keeps_its_place() {
     let record = |tag: &str| {

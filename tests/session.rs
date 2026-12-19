@@ -39,6 +39,16 @@ fn boom() -> Action {
 
 // ---- Timers ----------------------------------------------------------------
 
+/// Rule: W3C SCXML 6.2; src/builder.rs, send_after: a delayed event MUST be delivered when due,
+///   not before; send_after MUST cancel it when its state is left.
+/// Given: waiting sends timeout after 5 s (to late); ok goes to done, where timeout would go to
+///   late; a manual clock.
+/// When: one session waits 4999 ms, ticks, waits 1 ms, ticks; another gets ok, waits 10 s,
+///   ticks.
+/// Then: the first ticks deliver 0, then 1, and the session is in late; the second has nothing
+///   due after ok, and stays in done.
+/// Kind: standard
+/// Catches: timers fired early or late, or not cancelled on exit.
 #[test]
 fn delayed_events_fire_on_time_and_are_cancelled_on_exit() {
     let clock = ManualClock::new();
@@ -70,6 +80,13 @@ fn delayed_events_fire_on_time_and_are_cancelled_on_exit() {
     assert!(s.in_state("done"));
 }
 
+/// Rule: src/session.rs, SystemClock: run_until_idle with the system clock MUST wait for a
+///   delayed event in real time.
+/// Given: a sends go after 30 ms; go goes to final end; the system clock.
+/// When: run_until_idle runs.
+/// Then: the session has ended, and at least 29 ms have passed.
+/// Kind: project
+/// Catches: a system clock that does not wait, so delays fire at once.
 #[test]
 fn the_system_clock_really_waits() {
     let chart = statechart()
@@ -83,6 +100,13 @@ fn the_system_clock_really_waits() {
     assert!(!s.is_running() && begin.elapsed() >= Duration::from_millis(29));
 }
 
+/// Rule: W3C SCXML 6.2.4, 3.13. A <send> without a target MUST go to the external queue, so a
+///   <raise> (internal) after it MUST be processed first.
+/// Given: a sends sent and then raises raised on entry; both are logged.
+/// When: the session starts.
+/// Then: the log is ["raised", "sent"].
+/// Kind: standard
+/// Catches: untargeted sends put on the internal queue.
 #[test]
 fn sends_without_a_target_use_the_external_queue() {
     // The raised event is internal, so it overtakes the earlier send.
@@ -106,12 +130,26 @@ fn failing_chart() -> Chart {
         .unwrap()
 }
 
+/// Rule: W3C SCXML 4.9. An error MUST stop the rest of its block, and MUST NOT stop the next
+///   block; error.execution is raised.
+/// Given: a has one entry block [boom, "same block"] and another ["next block"].
+/// When: the session starts.
+/// Then: the log is ["next block", "error"].
+/// Kind: standard
+/// Catches: an error that also skips later blocks, or does not stop its own.
 #[test]
 fn an_error_aborts_its_own_block_only() {
     let (_, log) = logged(failing_chart(), &ManualClock::new());
     assert_eq!(*log.borrow(), ["next block", "error"]);
 }
 
+/// Rule: README.md, Differences from the Clojure library: with continue_after_error, a block
+///   MUST go on after an error, as the Clojure library does by default.
+/// Given: the same chart, with continue_after_error.
+/// When: the session starts.
+/// Then: the log is ["same block", "next block", "error"].
+/// Kind: project
+/// Catches: the option ignored.
 #[test]
 fn continue_after_error_matches_the_clojure_default() {
     let machine = Arc::new(Machine::new(failing_chart()).continue_after_error());
@@ -119,6 +157,13 @@ fn continue_after_error_matches_the_clojure_default() {
     assert_eq!(*log.borrow(), ["same block", "next block", "error"]);
 }
 
+/// Rule: W3C SCXML 5.10, 5.4. Assigning to _event or a part of _sessionid MUST raise
+///   error.execution (read-only), and assigning to an undeclared name MUST too (not declared).
+/// Given: a assigns 1 to _event, to _sessionid.x, or to nope; error.execution stores its message.
+/// When: each session starts.
+/// Then: each message contains "read-only", "read-only" and "not declared".
+/// Kind: standard
+/// Catches: writes to system variables or undeclared names that succeed.
 #[test]
 fn illegal_writes_are_errors() {
     for (location, why) in
@@ -140,6 +185,14 @@ fn illegal_writes_are_errors() {
     }
 }
 
+/// Rule: W3C SCXML 6.2.4, Appendix C.1: a target that cannot be reached MUST raise
+///   error.communication and let the block go on; a malformed target MUST raise
+///   error.execution and stop the block.
+/// Given: a sends x to #_scxml_gone, to #_parent (it has none), or to !bad, then logs "after".
+/// When: each session starts.
+/// Then: ["after", "error.communication"] twice, and ["error.execution"].
+/// Kind: standard
+/// Catches: the two errors swapped, or a block stopped by an unreachable target.
 #[test]
 fn unreachable_and_malformed_targets_differ() {
     // Unreachable: error.communication, and the block goes on.
@@ -159,6 +212,13 @@ fn unreachable_and_malformed_targets_differ() {
     }
 }
 
+/// Rule: src/machine.rs, Machine::max_steps: a macrostep that never settles MUST return
+///   DidNotSettle and MUST leave the session as it was.
+/// Given: ok goes to x on go; x and y have eventless transitions to each other.
+/// When: go is sent.
+/// Then: DidNotSettle, and the session is still in ok.
+/// Kind: project
+/// Catches: a hang, or a session left half way.
 #[test]
 fn endless_charts_are_reported_and_change_nothing() {
     let chart = statechart()
@@ -172,6 +232,15 @@ fn endless_charts_are_reported_and_change_nothing() {
     assert!(s.in_state("ok"));
 }
 
+/// Rule: W3C SCXML 5.9.1, 4.3. A condition that fails MUST count as false and raise
+///   error.execution, without stopping the block; an error inside a branch MUST stop the block
+///   (4.9).
+/// Given: an <if> whose first condition fails: alone, with <else>, and with a true <elseif> and
+///   <else>; and an <if> whose branch runs boom; each followed by "after".
+/// When: each session starts.
+/// Then: ["after", "error"], ["else", "after", "error"], ["elseif", "after", "error"], ["error"].
+/// Kind: standard
+/// Catches: a failing condition that stops the block, or counts as true.
 #[test]
 fn a_failing_if_condition_counts_as_false() {
     let failing = || try_expr(|_| Err::<bool, _>("no".into()));
@@ -239,6 +308,15 @@ fn reached(
     ["A", "B"].into_iter().find(|id| s.in_state(id)).expect("neither A nor B was reached")
 }
 
+/// Rule: W3C SCXML 3.13, Appendix D: transition content MUST run in document order; this shows
+///   that the order is observable through raised events and through data.
+/// Given: parallel p where p's transition on e and region r1's both act, p's written first or
+///   last: either both raise (the first handled decides A or B), or they set x * 2 and x + 1
+///   from 3 (7 leads to A, 8 to B).
+/// When: e is sent.
+/// Then: A with p's first, B with p's last, for both.
+/// Kind: standard
+/// Catches: content run in another order than document order.
 #[test]
 fn the_order_of_content_can_decide_which_state_is_reached() {
     // Both raise an event, and the one handled first wins.
@@ -267,6 +345,15 @@ fn the_order_of_content_can_decide_which_state_is_reached() {
     assert_eq!((by_data(true), by_data(false)), ("A", "B"));
 }
 
+/// Rule: W3C SCXML 3.13, Appendix D. Content of transitions taken together MUST run in document
+///   order, where a transition counts where it is written, also between children.
+/// Given: parallel p with its own transition on e and regions r1, r2, one of which acts on e;
+///   p's transition written in four places.
+/// When: e is sent in each.
+/// Then: ["ancestor", "r1"], ["r1", "ancestor"], ["ancestor", "r2"], ["r2", "ancestor"].
+/// Kind: standard
+/// Catches: content run in selection order, or a state's transitions ordered before its
+///   children.
 #[test]
 fn transition_content_runs_in_document_order() {
     let ancestor = || on("e").run(note("ancestor"));
@@ -293,6 +380,13 @@ fn transition_content_runs_in_document_order() {
 
 // ---- Data ------------------------------------------------------------------
 
+/// Rule: W3C SCXML 5.3. With early binding, <data> MUST be set at the start; with late binding,
+///   on the first entry of its state, and never again.
+/// Given: b declares v = 42; set assigns v = 1.
+/// When: an early session starts; a late one starts, then go, set, back, go.
+/// Then: early: 42; late: null, then 42 after go, and 1 after the second entry.
+/// Kind: standard
+/// Catches: late data set at start, or set again on each entry.
 #[test]
 fn late_binding_waits_for_entry_and_happens_once() {
     let chart = |binding| {
@@ -314,6 +408,14 @@ fn late_binding_waits_for_entry_and_happens_once() {
     assert_eq!(late.data()["v"], 1);
 }
 
+/// Rule: W3C SCXML 4.6, 4.3; src/session.rs, SessionBuilder::data: data given at start MUST
+///   replace the declared value; <foreach> MUST run its body for each item, with <if>.
+/// Given: items declared as [], sum = 0; started with items = [1, 2, 3]; the body adds items
+///   over 1 to sum.
+/// When: the session starts.
+/// Then: sum is 5.
+/// Kind: standard
+/// Catches: start data ignored, or foreach that skips items.
 #[test]
 fn foreach_if_and_start_data() {
     let chart = statechart()
@@ -334,6 +436,14 @@ fn foreach_if_and_start_data() {
     assert_eq!(s.data()["sum"], 5);
 }
 
+/// Rule: src/data.rs, DataModel: a data model that rejects an Op MUST make it an error.execution,
+///   and the data MUST stay as it was.
+/// Given: a model that refuses negative numbers; n = 1; set assigns -1; error.execution goes to
+///   rejected.
+/// When: set is sent.
+/// Then: the session is in rejected, and n is 1.
+/// Kind: project
+/// Catches: a rejected write applied anyway, or not reported.
 #[test]
 fn a_custom_data_model_can_reject_writes() {
     struct NoNegatives;
@@ -357,6 +467,13 @@ fn a_custom_data_model_can_reject_writes() {
     assert_eq!(s.data()["n"], 1);
 }
 
+/// Rule: src/builder.rs, choice: a choice MUST take the first clause whose condition holds, and
+///   its default when none does.
+/// Given: pick: n > 10 -> big, n > 5 -> medium, else small.
+/// When: sessions start with n = 11, 6 and 5, and get go.
+/// Then: big, medium, small.
+/// Kind: project
+/// Catches: clauses in another order, or the default taken when one holds.
 #[test]
 fn guards_and_choice() {
     let chart = statechart()
@@ -438,6 +555,15 @@ fn launcher() -> Chart {
         .unwrap()
 }
 
+/// Rule: W3C SCXML 6.4, 6.4.4, Appendix D. A child MUST start with the params it declares (others
+///   ignored), its events MUST reach the parent, and done.invoke.<id> MUST carry its done data.
+/// Given: launcher invokes countdown as count with n = 3 and extra = 1; countdown reports n on
+///   each exit and ends with "liftoff".
+/// When: launch is sent, and the session runs until idle.
+/// Then: the child's n is 3 and it has no extra; the parent is in finished; seen is [3, 2, 1];
+///   result is "liftoff"; no invocation is left.
+/// Kind: standard
+/// Catches: params ignored or undeclared ones added, lost reports, or missing done data.
 #[test]
 fn a_child_chart_runs_reports_and_finishes() {
     let mut s = Session::builder(launcher()).clock(ManualClock::new()).start().unwrap();
@@ -452,6 +578,12 @@ fn a_child_chart_runs_reports_and_finishes() {
     assert_eq!(s.memory().invocation_ids().count(), 0);
 }
 
+/// Rule: W3C SCXML 6.2.4: a send to #_<invokeid> MUST reach that child.
+/// Given: launcher; hurry in running sends hurry to #_count, which ends the countdown.
+/// When: launch and hurry are sent.
+/// Then: the parent is in finished.
+/// Kind: standard
+/// Catches: #_<invokeid> not routed to the child.
 #[test]
 fn a_parent_can_send_to_its_child() {
     let mut s = Session::builder(launcher()).clock(ManualClock::new()).start().unwrap();
@@ -459,6 +591,13 @@ fn a_parent_can_send_to_its_child() {
     assert!(s.in_state("finished"));
 }
 
+/// Rule: W3C SCXML 6.4.2. Leaving the invoking state MUST cancel the child and its timers, and
+///   what it sends while exiting MUST be ignored.
+/// Given: launcher, after launch.
+/// When: abort is sent.
+/// Then: no child count; nothing is due; seen is [].
+/// Kind: standard
+/// Catches: a child that keeps running, timers left, or its last report delivered.
 #[test]
 fn leaving_the_state_stops_the_child_and_its_timers() {
     let mut s = Session::builder(launcher()).clock(ManualClock::new()).start().unwrap();
@@ -469,6 +608,12 @@ fn leaving_the_state_stops_the_child_and_its_timers() {
     assert_eq!(s.data()["seen"], json!([]));
 }
 
+/// Rule: W3C SCXML 6.4.2, Appendix D. Re-entering the invoking state MUST start a new child.
+/// Given: launcher after launch and one tick (the child's n is 2).
+/// When: restart re-enters running.
+/// Then: n is 2 before, and 3 after.
+/// Kind: standard
+/// Catches: the old child kept across exit and entry.
 #[test]
 fn reentering_the_state_restarts_the_child() {
     let clock = ManualClock::new();
@@ -481,6 +626,13 @@ fn reentering_the_state_restarts_the_child() {
     assert_eq!(s.memory().child("count").unwrap().data()["n"], 3);
 }
 
+/// Rule: W3C SCXML 6.4.2; src/machine.rs: timers MUST reach grandchildren, and leaving the state
+///   MUST cancel them too.
+/// Given: on invokes mid, which invokes countdown as inner; off goes to off.
+/// When: 1 s passes and a tick runs; then off is sent.
+/// Then: inner's n is 1 after the tick; nothing is due after off.
+/// Kind: standard
+/// Catches: grandchild timers lost, or kept after the cancel.
 #[test]
 fn grandchildren_are_routed_to_and_cleaned_up() {
     let wrap = |inner: Chart| {
@@ -501,6 +653,14 @@ fn grandchildren_are_routed_to_and_cleaned_up() {
     assert_eq!(s.next_due(), None);
 }
 
+/// Rule: W3C SCXML 6.4.2; README.md, Differences from statecharts-py: an invocation that cannot
+///   start MUST raise its error in the same macrostep: error.execution for an unknown host type,
+///   a failing param or an undeclared namelist item, error.communication for an unknown src.
+/// Given: a with each of those four invokes; the expected error goes to handled.
+/// When: each session starts.
+/// Then: each is in handled.
+/// Kind: standard
+/// Catches: an error that waits, or the wrong error name.
 #[test]
 fn failing_to_start_an_invocation_raises_an_error_at_once() {
     let bad = [
@@ -519,6 +679,13 @@ fn failing_to_start_an_invocation_raises_an_error_at_once() {
     }
 }
 
+/// Rule: src/machine.rs: a chart that invokes itself MUST stop at a nesting limit, and MUST NOT
+///   overflow the stack.
+/// Given: a chart whose state a invokes src "self", registered as that same chart.
+/// When: the session starts.
+/// Then: it returns, and is running.
+/// Kind: project
+/// Catches: endless recursion that crashes the process.
 #[test]
 fn charts_that_invoke_themselves_stop_at_a_limit() {
     let chart =
@@ -527,6 +694,15 @@ fn charts_that_invoke_themselves_stop_at_a_limit() {
     assert!(Session::start(Arc::new(machine)).unwrap().is_running());
 }
 
+/// Rule: src/machine.rs, host invocations: a host invoke MUST give a StartInvocation effect with
+///   its id, kind, src and params; done.invoke.<id> MUST be delivered; leaving MUST give
+///   StopInvocation, and a finished one MUST NOT be stopped.
+/// Given: loading invokes host http (id get, src https://example.com, param retries = 2).
+/// When: the machine starts; done.invoke.get arrives with {body: "hi"}; separately cancel.
+/// Then: one StartInvocation (get, http, src, {retries: 2}); loaded with body "hi" and no
+///   effects; StopInvocation after cancel.
+/// Kind: project
+/// Catches: wrong or missing effects for host invocations.
 #[test]
 fn the_host_can_run_invocations() {
     let chart = statechart()
@@ -567,6 +743,13 @@ fn the_host_can_run_invocations() {
 
 // ---- Persistence -----------------------------------------------------------
 
+/// Rule: src/memory.rs, Snapshot: a snapshot with a running child and its timers MUST survive
+///   JSON and go on in a new process.
+/// Given: launcher after launch and one tick.
+/// When: the snapshot goes to JSON, a new session restores it, and runs until idle.
+/// Then: it is in finished, and seen is [3, 2, 1].
+/// Kind: project
+/// Catches: children or timers dropped from snapshots.
 #[test]
 fn a_session_survives_json_with_a_live_child_and_timers() {
     let clock = ManualClock::new();
@@ -585,6 +768,12 @@ fn a_session_survives_json_with_a_live_child_and_timers() {
     assert_eq!(s.data()["seen"], json!([3, 2, 1]));
 }
 
+/// Rule: W3C SCXML 3.10; src/memory.rs, Snapshot: recorded history MUST survive a snapshot.
+/// Given: p with history h (default one), one (next -> two) and two; next and out have run.
+/// When: the snapshot goes to JSON, a new session restores it, and in targets h.
+/// Then: the session is in two.
+/// Kind: standard
+/// Catches: history values left out of the snapshot.
 #[test]
 fn history_survives_json() {
     let chart = || {
@@ -609,6 +798,13 @@ fn history_survives_json() {
     assert!(s.in_state("two"));
 }
 
+/// Rule: src/machine.rs, Machine::step: memory whose states are not in the chart MUST be
+///   refused with UnknownState.
+/// Given: memory started on a chart with state old.
+/// When: a machine with only state new steps it.
+/// Then: Err(UnknownState("old")).
+/// Kind: project
+/// Catches: foreign memory accepted, giving undefined behavior.
 #[test]
 fn memory_from_another_chart_is_rejected() {
     let machine = |id: &str| Machine::new(statechart().child(state(id)).build().unwrap());
@@ -616,6 +812,13 @@ fn memory_from_another_chart_is_rejected() {
     assert_eq!(machine("new").step(&memory, "e"), Err(EngineError::UnknownState("old".into())));
 }
 
+/// Rule: src/machine.rs, module docs: Machine::step MUST be a pure function: the same memory and
+///   event give the same result, and the memory given is not changed.
+/// Given: launcher's memory at start.
+/// When: it is stepped with launch twice.
+/// Then: both results are equal, and the memory equals its copy from before.
+/// Kind: project
+/// Catches: a step that changes its input or depends on hidden state.
 #[test]
 fn steps_are_pure() {
     let machine = Machine::new(launcher());
@@ -627,6 +830,12 @@ fn steps_are_pure() {
     assert_eq!(m0, before);
 }
 
+/// Rule: src/lib.rs: a Machine MUST be usable from several threads at once.
+/// Given: one launcher Machine in an Arc.
+/// When: 4 threads each run a session through launch to idle.
+/// Then: every session is in finished.
+/// Kind: project
+/// Catches: shared mutable state in the machine.
 #[test]
 fn machines_can_be_shared_between_threads() {
     let machine = Arc::new(Machine::new(launcher()));
@@ -645,6 +854,16 @@ fn machines_can_be_shared_between_threads() {
 
 // ---- Ending ----------------------------------------------------------------
 
+/// Rule: W3C SCXML Appendix D exitInterpreter. Ending MUST run the onexit of the final state,
+///   leave every state, cancel pending sends, and report the done data; later events are
+///   ignored.
+/// Given: a sends never after 1 s; end goes to final end (done_data {code: 7}, onexit logs
+///   "bye").
+/// When: end is sent, and then ignored.
+/// Then: not running, the configuration is empty, final_state is end, the output is {code: 7},
+///   the log is ["bye"], nothing is due; ignored gives no error.
+/// Kind: standard
+/// Catches: an ending that skips onexit, keeps states or timers, or fails on later events.
 #[test]
 fn ending_runs_exit_content_and_reports_output() {
     let chart = statechart()
@@ -664,6 +883,17 @@ fn ending_runs_exit_content_and_reports_output() {
 
 // ---- Validation ------------------------------------------------------------
 
+/// Rule: W3C SCXML 3.11, 3.14; src/builder.rs: building MUST fail with the named error for an
+///   empty chart, a duplicate id, an unknown target, an initial or history default outside the
+///   state, conflicting targets, histories that point at each other, a transition with no
+///   event, condition or target, a final with children, a parallel with an initial, and a
+///   root that is not a chart.
+/// Given: one chart for each of those 11 cases.
+/// When: each is built.
+/// Then: each gives its error (Empty, DuplicateId("a1"), UnknownTarget, TargetOutside,
+///   ConflictingTargets, Invalid).
+/// Kind: standard
+/// Catches: an invalid chart that builds and fails later.
 #[test]
 fn invalid_charts_are_rejected() {
     let a = || state("a").child(state("a1")).child(state("a2"));
@@ -696,6 +926,15 @@ fn invalid_charts_are_rejected() {
 
 // ---- Rendering -------------------------------------------------------------
 
+/// Rule: src/viz.rs: Mermaid output MUST stay exactly as recorded, with ids escaped as s1, s2, ...
+///   and "<" in labels written as #60;; DOT MUST use clusters and keep labels.
+/// Given: parallel p (region "left side" with l1, l2; region r with x to end, labeled "a < b"),
+///   and final end.
+/// When: to_mermaid and to_dot render it.
+/// Then: the Mermaid text equals the recorded one; DOT has subgraph cluster_1 and the edge
+///   s5 -> s6 [label="x [a < b]"].
+/// Kind: project
+/// Catches: unescaped names or labels that break Mermaid, or any change in output.
 #[test]
 fn diagrams() {
     let chart = statechart()
@@ -739,7 +978,13 @@ fn diagrams() {
 
 // ---- Executable content ----------------------------------------------------
 
-/// W3C 4.6 leaves the base to the data model; ECMAScript (B.2) and Rust count from 0.
+/// Rule: W3C SCXML 4.6 leaves the first index to the data model; this one MUST count from 0, as
+///   ECMAScript does (W3C SCXML B.2).
+/// Given: a <foreach> over ["x", "y", "z"] with item and index i.
+/// When: the session starts.
+/// Then: seen is [[0, "x"], [1, "y"], [2, "z"]].
+/// Kind: standard
+/// Catches: an index from 1, or items skipped.
 #[test]
 fn foreach_index_counts_from_zero() {
     let body = script(|c| {
@@ -760,7 +1005,13 @@ fn foreach_index_counts_from_zero() {
     assert_eq!(s.data()["seen"], json!([[0, "x"], [1, "y"], [2, "z"]]));
 }
 
-/// Reading JSON may by default be off by the last digit.
+/// Rule: src/memory.rs, Snapshot: numbers MUST survive JSON bit for bit.
+/// Given: 227.08497622071621, 0.1 + 0.2, 1 / 3, 5e-324, f64::MAX in data; and 10,000 random
+///   doubles.
+/// When: the snapshot goes to JSON and back; each double goes to JSON and back.
+/// Then: the snapshot is equal; every double is equal.
+/// Kind: project
+/// Catches: serde_json without float_roundtrip, which may change the last digit.
 #[test]
 fn numbers_survive_json_exactly() {
     let numbers = [227.08497622071621, 0.1 + 0.2, 1.0 / 3.0, 5e-324, f64::MAX];

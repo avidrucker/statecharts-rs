@@ -222,6 +222,15 @@ mod tests {
         v.as_object().unwrap().clone()
     }
 
+    /// Rule: src/data.rs, get_path, set_path, delete_path: paths with keys and indexes MUST read,
+    ///   write (creating missing objects, or appending one past the end) and delete; deleting a
+    ///   missing path MUST change nothing.
+    /// Given: {a: {b: [1, {c: 2}]}}.
+    /// When: a.b[1].c is read, set to 3; a.b[2] set to "new"; x.y.z set to true; a.b[0] and
+    ///   nope.deep deleted.
+    /// Then: the read gives 2, and the data is {a: {b: [{c: 3}, "new"]}, x: {y: {z: true}}}.
+    /// Kind: project
+    /// Catches: a path parser that misreads indexes, or writes that replace siblings.
     #[test]
     fn paths_round_trip() {
         let mut d = data(json!({"a": {"b": [1, {"c": 2}]}}));
@@ -237,6 +246,13 @@ mod tests {
         );
     }
 
+    /// Rule: src/data.rs, set_path: a malformed path, or one that goes through a number, MUST be an
+    ///   error.
+    /// Given: {n: 1}.
+    /// When: set_path is called with "", ".", "a..b", "a[", "a[x]", "a[0]b", "'q'", "n.x", "n[0]".
+    /// Then: each is an error.
+    /// Kind: project
+    /// Catches: malformed paths accepted and written somewhere.
     #[test]
     fn bad_paths_are_errors() {
         let mut d = data(json!({"n": 1}));

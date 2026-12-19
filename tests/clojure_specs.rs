@@ -39,6 +39,14 @@ fn counting(s: State) -> State {
 mod history_spec {
     use super::*;
 
+    /// Rule: W3C SCXML 3.10 (ported from fulcrologic/statecharts history-spec history0). A shallow history MUST take its default
+    ///   on the first entry, and restore the last active child on later ones.
+    /// Given: a (t1 -> h) and b with shallow history h (default b2) and b1, b2 (t2 -> b3),
+    ///   b3 (t3 -> a).
+    /// When: t1, t2, t3, t1 are sent.
+    /// Then: the session is in a, then b2, b3, a, and b3.
+    /// Kind: standard
+    /// Catches: history that always takes its default, or is not recorded on exit.
     #[test]
     fn history0() {
         let mut s = start(
@@ -70,6 +78,14 @@ mod history_spec {
         )
     }
 
+    /// Rule: W3C SCXML 3.10 (ported from fulcrologic/statecharts history1). A deep history MUST restore the atomic state that was
+    ///   active, with its ancestors.
+    /// Given: a (t1 -> h); b with deep history h (default b1.2) and b1 > b1.1, b1.2 (t2 -> b1.3),
+    ///   b1.3 (t3 -> a).
+    /// When: t1, t2, t3, t1 are sent.
+    /// Then: the session is in b1.2, b1.3, a, and then b1.3.
+    /// Kind: standard
+    /// Catches: deep history that restores only b1, which enters b1.1.
     #[test]
     fn history1_deep() {
         check(
@@ -78,6 +94,13 @@ mod history_spec {
         );
     }
 
+    /// Rule: W3C SCXML 3.10 (ported from fulcrologic/statecharts history2). A shallow history MUST restore only the direct child,
+    ///   which is then entered by its own initial state.
+    /// Given: the same chart with shallow history h (default b1.2).
+    /// When: t1, t2, t3, t1 are sent.
+    /// Then: the session is in b1.2, b1.3, a, and then b1.1.
+    /// Kind: standard
+    /// Catches: shallow history that restores deep descendants.
     #[test]
     fn history2_shallow() {
         check(
@@ -86,6 +109,14 @@ mod history_spec {
         );
     }
 
+    /// Rule: W3C SCXML 3.10, 3.4 (ported from fulcrologic/statecharts history3). A deep history of a parallel state MUST restore the
+    ///   atomic states of every region.
+    /// Given: a (t1 -> p, t4 -> h); parallel p with deep history h (default b) and regions b, c
+    ///   (each x1 -> x2 on t2); t3 on p -> a.
+    /// When: t1, t2, t3, t4 are sent.
+    /// Then: b1 and c1; b2 and c2; a; then b2 and c2.
+    /// Kind: standard
+    /// Catches: parallel history that restores one region and resets the other.
     #[test]
     fn history3() {
         let region = |id: &str| {
@@ -161,16 +192,41 @@ mod history_spec {
         ("t9", &["b2.2", "c2.2"]),
     ];
 
+    /// Rule: W3C SCXML 3.10 (ported from fulcrologic/statecharts history4). Deep and shallow histories inside parallel regions MUST
+    ///   each restore what they record when p is entered again.
+    /// Given: parallel p with deep history hp, region b (deep history hb, b1 and b2 with children)
+    ///   and region c (shallow history hc, c1 and c2 with children); t6 targets p.
+    /// When: t1 to t9 are sent.
+    /// Then: the configurations listed in HISTORY4 (for example b2.2 and c2.1 after t6, since hc is
+    ///   shallow).
+    /// Kind: standard
+    /// Catches: a deep history treated as shallow or the reverse, in nested regions.
     #[test]
     fn history4() {
         check(&mut history4_chart(on("t6").target("p")), HISTORY4);
     }
 
+    /// Rule: W3C SCXML 3.10, 3.5 (ported from fulcrologic/statecharts history4b). A transition with two history targets, hb and hc,
+    ///   MUST restore both, as entering p by its region histories does.
+    /// Given: the same chart, with t6 targeting hb and hc.
+    /// When: t1 to t9 are sent.
+    /// Then: the same configurations as history4.
+    /// Kind: standard
+    /// Catches: a transition that restores only its first target.
     #[test]
     fn history4b() {
         check(&mut history4_chart(on("t6").target("hb").target("hc")), HISTORY4);
     }
 
+    /// Rule: W3C SCXML 3.10 (ported from fulcrologic/statecharts history5). A deep history MUST restore atomic states through nested
+    ///   parallel states.
+    /// Given: parallel a with deep history ha; parallels b > c > d > e nested inside, with regions
+    ///   i (i1, i2), j, h, g, f (f1, f2), k; t2 from i2 leaves for l; t3 targets ha.
+    /// When: t1, t2, t3 are sent.
+    /// Then: i1, j, h, g, f1, k at start; i2, f2 and the rest after t1; l after t2; i2, f2 and the
+    ///   rest after t3.
+    /// Kind: standard
+    /// Catches: history recorded or restored only to some depth.
     #[test]
     fn history5() {
         let mut s = start(
@@ -216,6 +272,14 @@ mod history_spec {
         );
     }
 
+    /// Rule: W3C SCXML 3.10, 3.8 (ported from fulcrologic/statecharts history6). Restoring a history MUST run the entry actions of
+    ///   the states entered, parent first, and only of those.
+    /// Given: x = 2; b's entry triples x; b2's multiplies by 5; b3's by 7; t4 on b goes to success
+    ///   when x = 4410, really-fail when x = 1470, else fail.
+    /// When: t1, t2, t3, t1, t4 are sent.
+    /// Then: b2, b3, a, b3, and then success (2 * 3 * 5 * 7 * 3 * 7 = 4410).
+    /// Kind: standard
+    /// Catches: entry actions of states that history skips, or skipped entry actions of b.
     #[test]
     fn history6() {
         let mut s = start(
@@ -254,6 +318,14 @@ mod history_spec {
 mod internal_transitions_spec {
     use super::*;
 
+    /// Rule: W3C SCXML 3.5, 3.13 (ported from fulcrologic/statecharts internal-transitions-spec test0). An internal transition to a
+    ///   descendant MUST NOT exit or enter its source state.
+    /// Given: x = 0; a adds 1 to x on entry and exit; a has children a1, a2 and an internal t1 ->
+    ///   a2 when x = 1; a2 has t2 -> b when x = 1; b has t3 -> c when x = 2.
+    /// When: t1, t2, t3 are sent.
+    /// Then: a1; a2 (x still 1); b (x 2, after a's exit); c.
+    /// Kind: standard
+    /// Catches: an internal transition handled as external, which counts a's exit and entry.
     #[test]
     fn test0() {
         let mut s = start(
@@ -271,6 +343,14 @@ mod internal_transitions_spec {
         check(&mut s, &[("", &["a1"]), ("t1", &["a2"]), ("t2", &["b"]), ("t3", &["c"])]);
     }
 
+    /// Rule: W3C SCXML 3.5, 3.13 (ported from fulcrologic/statecharts test1). An internal transition inside a parallel region MUST
+    ///   exit and enter only the states below its source.
+    /// Given: x = 0; p, a, a1 and a2 each add 1 on entry and exit; a has an internal t1 -> a2 when
+    ///   x = 3; a2 has t2 -> c when x = 5; c has t3 -> d when x = 8.
+    /// When: t1, t2, t3 are sent.
+    /// Then: a1 and b1; a2 and b1; c; d.
+    /// Kind: standard
+    /// Catches: an internal transition that exits a or p.
     #[test]
     fn test1() {
         let mut s = start(
@@ -320,6 +400,13 @@ mod parallel_specs {
         s
     }
 
+    /// Rule: W3C SCXML 3.4, 3.13 (ported from fulcrologic/statecharts parallel-spec test1). One event MUST take a transition in each
+    ///   region that has one.
+    /// Given: parallel p with regions a and b; t moves a1 to a2 and b1 to b2.
+    /// When: t is sent.
+    /// Then: the session is in a2 and b2.
+    /// Kind: standard
+    /// Catches: only the first region's transition taken.
     #[test]
     fn parallel_test1() {
         check(
@@ -328,6 +415,14 @@ mod parallel_specs {
         );
     }
 
+    /// Rule: W3C SCXML 3.4, 3.13 (ported from fulcrologic/statecharts parallel-spec test2). Transitions in nested parallel states MUST
+    ///   each be taken by one event.
+    /// Given: parallel p1 with s1 (parallels p2, p3) and s2 (parallels p4, p5); t moves p2 to p3
+    ///   and p4 to p5.
+    /// When: t is sent.
+    /// Then: s3, s4, s7 and s8 at start; s5, s6, s9 and s10 after t.
+    /// Kind: standard
+    /// Catches: nested regions that miss the event.
     #[test]
     fn parallel_test2() {
         let half = |s: &str, p: [&str; 2], leaves: [&str; 4]| {
@@ -345,6 +440,15 @@ mod parallel_specs {
         check(&mut s, &[("", &["s3", "s4", "s7", "s8"]), ("t", &["s5", "s6", "s9", "s10"])]);
     }
 
+    /// Rule: W3C SCXML 3.13, Appendix D removeConflictingTransitions (ported from fulcrologic/statecharts more-parallel-spec test2,
+    ///   2b, 3, 3b). When transitions of two regions conflict, the one first in document order MUST
+    ///   win; a region's external transition to itself or its child exits the whole parallel.
+    /// Given: regions a and b, in both orders, where t is on region a (to a, or to a2) and on b1
+    ///   or on region b (to b2).
+    /// When: t is sent.
+    /// Then: a1, b1; a1, b2; a2, b1; a1, b2, for the four cases.
+    /// Kind: standard
+    /// Catches: both transitions taken, or the later one kept.
     #[test]
     fn more_parallel_region_self_transitions_reset_the_parallel() {
         // test2 and test2b: an external self-transition on a region exits the whole
@@ -368,6 +472,14 @@ mod parallel_specs {
         );
     }
 
+    /// Rule: W3C SCXML 3.5, 3.13 (ported from fulcrologic/statecharts more-parallel-spec test10). An external self-transition of a
+    ///   region MUST exit and enter that region only.
+    /// Given: x = 0; p and a add 1 on entry and exit; a has t1 -> a when x = 2; p has t2 -> c when
+    ///   x = 6; c has t3 -> d when x = 8.
+    /// When: t1, t2, t3 are sent.
+    /// Then: a and b; c; d.
+    /// Kind: standard
+    /// Catches: a self-transition of a region that also exits p, or does not exit a.
     #[test]
     fn more_parallel_test10() {
         let mut s = start(
@@ -385,6 +497,13 @@ mod parallel_specs {
         check(&mut s, &[("t1", &["a", "b"]), ("t2", &["c"]), ("t3", &["d"])]);
     }
 
+    /// Rule: W3C SCXML 3.13 (ported from fulcrologic/statecharts interrupt-spec test0). Of two conflicting transitions out of a
+    ///   parallel state, the first in document order MUST be taken.
+    /// Given: parallel b with regions c (t -> a1) and d (t -> a2).
+    /// When: t is sent.
+    /// Then: the session is in a1.
+    /// Kind: standard
+    /// Catches: the later region's transition taken.
     #[test]
     fn interrupt_test0_first_region_wins() {
         let mut s = start(
@@ -398,6 +517,13 @@ mod parallel_specs {
         check(&mut s, &[("t", &["a1"])]);
     }
 
+    /// Rule: W3C SCXML 3.13 (ported from fulcrologic/statecharts interrupt-spec test1). A transition inside an earlier region MUST
+    ///   preempt a later region's transition that would exit the parallel state.
+    /// Given: parallel b with regions c (c1, t -> c2) and d (d1, t -> a1).
+    /// When: t is sent.
+    /// Then: the session is in c2 and d1.
+    /// Kind: standard
+    /// Catches: the exiting transition taken anyway.
     #[test]
     fn interrupt_test1_local_transition_blocks_later_exit() {
         let mut s = start(
@@ -412,6 +538,14 @@ mod parallel_specs {
         check(&mut s, &[("t", &["c2", "d1"])]);
     }
 
+    /// Rule: W3C SCXML 3.13 (ported from fulcrologic/statecharts interrupt-spec test10 to test13). Transitions MUST be selected from
+    ///   the atomic state outward, and conflicts resolved in document order.
+    /// Given: a > parallel b (b1, b2) and parallel c (c1, c2), and d; four cases of which of b1, b2,
+    ///   b and a have t, and where to.
+    /// When: t is sent in each.
+    /// Then: c1 and c2; d; c1 and c2; c1 and c2.
+    /// Kind: standard
+    /// Catches: an ancestor's transition preferred to a descendant's, or the wrong conflict winner.
     #[test]
     fn interrupt_tests_10_to_13() {
         // Which of b1, b2, b and a handle `t`, where they go, and what is active after.
@@ -448,6 +582,13 @@ mod parallel_specs {
 mod hierarchy_document_order_spec {
     use super::*;
 
+    /// Rule: W3C SCXML 3.13 (ported from fulcrologic/statecharts hierarchy-and-document-order spec). The innermost state's first
+    ///   matching transition in document order MUST be taken.
+    /// Given: a > a1 with t -> (a2 or b), then t -> c; a has t -> b.
+    /// When: t is sent.
+    /// Then: the session is in a2, or in b, as a1's first transition says.
+    /// Kind: standard
+    /// Catches: a later transition of a1, or a's own, taken instead.
     #[test]
     fn inner_and_earlier_transitions_win() {
         for (first, expected) in [("a2", "a2"), ("b", "b")] {

@@ -13,7 +13,14 @@ fn begin(root: State) -> Session {
 
 // ---- Generated ids ---------------------------------------------------------
 
-/// W3C 6.2.4 and 6.4.1: a generated id differs from every other one in the session.
+/// Rule: W3C SCXML 6.2.4, 6.3. Each generated send id MUST differ from the others in the
+///   session, and a <cancel> with one of them MUST cancel only that send.
+/// Given: state a sends one and two after 1 s with id_location first and second, then cancels
+///   the id in first; both events are recorded.
+/// When: the session runs until idle.
+/// Then: first and second differ, and the recorded events are ["two"].
+/// Kind: standard
+/// Catches: ids that repeat, so cancelling one cancels both.
 #[test]
 fn generated_send_ids_differ_and_cancel_only_their_own_event() {
     let mut s = begin(
@@ -40,6 +47,13 @@ fn generated_send_ids_differ_and_cancel_only_their_own_event() {
     assert_eq!(s.data()["got"], json!(["two"]));
 }
 
+/// Rule: W3C SCXML 6.4.1. Generated invoke ids MUST be unique, have the form stateid.platformid,
+///   and be stored at their id_location.
+/// Given: state a invokes two children with id_location x and y.
+/// When: the session starts.
+/// Then: two invocations exist; their ids equal the values of x and y; both start with "a.".
+/// Kind: standard
+/// Catches: two invocations under one id, or ids in another form.
 #[test]
 fn generated_invocation_ids_differ() {
     let child = || statechart().child(state("c"));
@@ -58,6 +72,13 @@ fn generated_invocation_ids_differ() {
     assert!(ids.iter().all(|id| id.starts_with("a.")), "W3C 6.4.1 wants stateid.platformid");
 }
 
+/// Rule: W3C SCXML 5.10 (_sessionid): every session MUST get its own id, which its expressions
+///   can read.
+/// Given: a chart that stores its session id in id on entry.
+/// When: two sessions start.
+/// Then: their ids differ, and each stored its own.
+/// Kind: standard
+/// Catches: a fixed or shared session id.
 #[test]
 fn sessions_get_different_ids_and_can_see_their_own() {
     let start = || {
@@ -76,6 +97,13 @@ fn sessions_get_different_ids_and_can_see_their_own() {
 
 // ---- Timers ----------------------------------------------------------------
 
+/// Rule: src/session.rs, Session::next_due: next_due MUST give the due time of the earliest
+///   pending event, and None when none waits.
+/// Given: state a sends later after 3 s and sooner after 1 s, on a manual clock.
+/// When: next_due is read; the session runs until idle; next_due is read again.
+/// Then: Some(1000), then None.
+/// Kind: project
+/// Catches: the latest or first-queued time given instead of the earliest.
 #[test]
 fn next_due_is_the_earliest_waiting_event() {
     let mut s = begin(statechart().child(
@@ -86,6 +114,14 @@ fn next_due_is_the_earliest_waiting_event() {
     assert_eq!(s.next_due(), None);
 }
 
+/// Rule: src/session.rs, MemoryQueue: len, is_empty and next_due MUST describe the queue;
+///   pop_due MUST release an event only when due, and events due together in the order pushed.
+/// Given: an empty MemoryQueue.
+/// When: a and b are pushed for 5 ms; pop_due runs at 4 and at 5.
+/// Then: (0, true, None) before; (2, false, Some(5)) after the pushes; nothing at 4; a at 5;
+///   then len 1.
+/// Kind: project
+/// Catches: an event released early, or ties released out of order.
 #[test]
 fn a_queue_counts_its_events_and_releases_one_exactly_when_due() {
     let request = |name: &str| SendRequest {
@@ -104,6 +140,14 @@ fn a_queue_counts_its_events_and_releases_one_exactly_when_due() {
     assert_eq!(q.len(), 1);
 }
 
+/// Rule: src/session.rs, Session::run_until_idle: once the session has ended, it MUST NOT wait
+///   for events left in a host queue.
+/// Given: a queue that keeps events when a session ends; a sends late after 60 s; end goes to
+///   final z.
+/// When: end is sent, and run_until_idle runs.
+/// Then: next_due is still 60,000, and the clock is still at 0.
+/// Kind: project
+/// Catches: run_until_idle sleeping a minute for an event nobody will receive.
 #[test]
 fn idle_does_not_wait_for_a_host_queue_after_the_session_ended() {
     /// Keeps its events when a session ends, so `next_due` stays set.
@@ -142,6 +186,13 @@ fn idle_does_not_wait_for_a_host_queue_after_the_session_ended() {
 
 // ---- Closures --------------------------------------------------------------
 
+/// Rule: src/data.rs, Context: get_f64, get_bool and get_str MUST give values of their type, and
+///   None for another type or a missing name; data() MUST give every item.
+/// Given: f = 1.5, yes = true, no = false, text = "hi", seen = null.
+/// When: an entry script reads them and stores what it got in seen.
+/// Then: seen is [1.5, true, false, "hi", 5, [true, true, true, true]].
+/// Kind: project
+/// Catches: getters that convert between types, or miss items.
 #[test]
 fn closures_read_typed_values() {
     let s = begin(
@@ -174,6 +225,13 @@ fn closures_read_typed_values() {
     assert_eq!(s.data()["seen"], json!([1.5, true, false, "hi", 5, [true, true, true, true]]));
 }
 
+/// Rule: src/data.rs, Op: a script MUST be able to return nothing, an array of Ops, or a Vec of
+///   Ops, and every Op MUST be applied.
+/// Given: a, b, c, d = 0; three scripts returning (), [a = 1, b = 2], vec![c = 3, d = 4].
+/// When: the session starts.
+/// Then: the data is {a: 1, b: 2, c: 3, d: 4}.
+/// Kind: project
+/// Catches: Ops dropped from one of the return types.
 #[test]
 fn scripts_may_return_nothing_one_or_several_changes() {
     let s = begin(statechart().data("a", 0).data("b", 0).data("c", 0).data("d", 0).child(
@@ -186,7 +244,14 @@ fn scripts_may_return_nothing_one_or_several_changes() {
     assert_eq!(json!(s.data()), json!({"a": 1, "b": 2, "c": 3, "d": 4}));
 }
 
-/// Source text needs an execution model. Without one it is an error, not null.
+/// Rule: src/expr.rs, ClosuresOnly: source text without an execution model for it MUST raise
+///   error.execution, and MUST NOT give null.
+/// Given: v = "kept"; a assigns source "1 + 1" to v; error.execution sets error = true;
+///   ClosuresOnly.
+/// When: the session starts.
+/// Then: the data is {v: "kept", error: true}.
+/// Kind: project
+/// Catches: source text that silently evaluates to null.
 #[test]
 fn source_text_without_an_execution_model_is_an_error() {
     let chart = statechart()
@@ -200,6 +265,13 @@ fn source_text_without_an_execution_model_is_an_error() {
     assert_eq!(json!(s.data()), json!({"v": "kept", "error": true}));
 }
 
+/// Rule: src/data.rs, delete_path: deleting a path MUST remove only that part; a path that does
+///   not exist MUST change nothing.
+/// Given: {a: {k: 1, l: [10, 20, 30]}, b: 2}.
+/// When: b, a.k, a.l[1], a.l[3], a.nope and nope.k are deleted, each from a fresh copy.
+/// Then: b gone; k gone; 20 gone; and no change for the last three.
+/// Kind: project
+/// Catches: deleting more than the path, or failing on a missing one.
 #[test]
 fn deleting_a_path_removes_only_that_part() {
     let before = || json!({"a": {"k": 1, "l": [10, 20, 30]}, "b": 2}).as_object().unwrap().clone();
@@ -219,6 +291,14 @@ fn deleting_a_path_removes_only_that_part() {
 
 // ---- Sending and finishing -------------------------------------------------
 
+/// Rule: W3C SCXML 6.2.4: a <send> with no event name, or to #_internal with a delay, MUST raise
+///   error.execution and send nothing; to #_internal without a delay it MUST be delivered.
+/// Given: state a sends "" or ("e" to #_internal with delay 1); error.execution sets error; and
+///   a chart that sends e to #_internal with delay 0 (e -> b).
+/// When: each session starts (the last one ticks once).
+/// Then: error is true and nothing is due, for the first two; the last is in b.
+/// Kind: standard
+/// Catches: nameless events sent, or internal events queued with a delay.
 #[test]
 fn an_event_needs_a_name_and_an_internal_one_cannot_wait() {
     for bad in [send(""), send("e").target("#_internal").delay(1)] {
@@ -240,7 +320,14 @@ fn an_event_needs_a_name_and_an_internal_one_cannot_wait() {
     assert!(s.in_state("b"), "without a delay it is fine");
 }
 
-/// Only a top-level final state gives the session its output.
+/// Rule: W3C SCXML 5.5, Appendix D; src/memory.rs, output: the session's output MUST be the
+///   done_data of the top-level final state that ended it.
+/// Given: a with final child inner (done_data "inner") going on done.state.a to the top-level
+///   final end (done_data "outer").
+/// When: the session starts.
+/// Then: it has ended, and its output is "outer".
+/// Kind: standard
+/// Catches: output taken from the first final state entered.
 #[test]
 fn the_output_is_that_of_the_top_level_final_state() {
     let s = begin(
@@ -254,6 +341,13 @@ fn the_output_is_that_of_the_top_level_final_state() {
     assert_eq!(s.memory().output(), "outer");
 }
 
+/// Rule: src/machine.rs, host invocations: only done.invoke.<id> MUST finish a host invocation;
+///   other events from it MUST NOT, so leaving the state still stops it.
+/// Given: a invokes host job j; leave goes to b.
+/// When: progress from j is processed and then leave; separately done.invoke.j and then leave.
+/// Then: leaving gives 1 StopInvocation after progress, and 0 after done.invoke.j.
+/// Kind: project
+/// Catches: any event from the invocation marking it finished.
 #[test]
 fn only_the_hosts_done_event_finishes_its_invocation() {
     let chart = statechart()
@@ -272,7 +366,14 @@ fn only_the_hosts_done_event_finishes_its_invocation() {
     assert_eq!(stops(Event::done_invoke("j", Value::Null)), 0, "already finished");
 }
 
-/// Exactly `max_steps` steps are allowed.
+/// Rule: src/machine.rs, Machine::max_steps: exactly max_steps microsteps MUST be allowed in one
+///   macrostep, and one more MUST give DidNotSettle.
+/// Given: an eventless transition that adds 1 to n while n < 5 (5 steps, and 1 that finds
+///   nothing).
+/// When: the machine starts with max_steps 6, and with 5.
+/// Then: Ok with 6; DidNotSettle {limit: 5} with 5.
+/// Kind: project
+/// Catches: an off-by-one step limit.
 #[test]
 fn the_step_limit_is_exact() {
     let chart = || {
@@ -294,7 +395,13 @@ fn the_step_limit_is_exact() {
     assert!(matches!(stopped, Err(EngineError::DidNotSettle { limit: 5 })));
 }
 
-/// A failing parameter cancels the invocation, also when other errors are waiting.
+/// Rule: W3C SCXML 6.4.2: an <invoke> MUST start when its arguments evaluate, and MUST NOT start
+///   when a <param> fails.
+/// Given: a invokes kid with param p = 1, and then with a param whose expression fails.
+/// When: each session starts.
+/// Then: 1 invocation, then 0.
+/// Kind: standard
+/// Catches: an invocation started with a failed param, or not started at all.
 #[test]
 fn an_earlier_error_does_not_stop_an_invocation() {
     let run = |param: Expr| {
@@ -311,6 +418,13 @@ fn an_earlier_error_does_not_stop_an_invocation() {
 
 // ---- Charts ----------------------------------------------------------------
 
+/// Rule: src/chart.rs, Chart::state_ids: ids MUST come in document order, parents before their
+///   children.
+/// Given: b with children z and history h, then a.
+/// When: state_ids is listed.
+/// Then: ["b", "z", "h", "a"].
+/// Kind: project
+/// Catches: ids listed by kind or alphabetically.
 #[test]
 fn state_ids_are_in_document_order() {
     let chart = statechart()
@@ -321,12 +435,26 @@ fn state_ids_are_in_document_order() {
     assert_eq!(chart.state_ids().collect::<Vec<_>>(), ["b", "z", "h", "a"]);
 }
 
+/// Rule: src/chart.rs: a state with an empty id MUST be named after its parent and its position.
+/// Given: a with two children without ids.
+/// When: the chart is built.
+/// Then: the ids are ["a", "a.0", "a.1"].
+/// Kind: project
+/// Catches: two unnamed states that collide.
 #[test]
 fn states_without_an_id_are_named_after_their_place() {
     let chart = statechart().child(state("a").child(state("")).child(state(""))).build().unwrap();
     assert_eq!(chart.state_ids().collect::<Vec<_>>(), ["a", "a.0", "a.1"]);
 }
 
+/// Rule: W3C SCXML 3.7, 3.10, 5.5; src/builder.rs: building MUST fail, naming the rule, for an
+///   invoke on a final state or the root, a final state with transitions, a history with two
+///   defaults, and done_data outside a final state.
+/// Given: one chart for each of those five.
+/// When: each is built.
+/// Then: each error contains its rule ("a final state cannot invoke", ...).
+/// Kind: standard
+/// Catches: invalid charts accepted, or errors that do not say what is wrong.
 #[test]
 fn misplaced_parts_are_rejected_with_the_rule() {
     let child = || Invoke::chart(statechart().child(state("c")).build().unwrap());
@@ -347,7 +475,14 @@ fn misplaced_parts_are_rejected_with_the_rule() {
     }
 }
 
-/// Two targets fit together if one contains the other or they lie in parallel regions.
+/// Rule: W3C SCXML 3.11. The targets of one transition MUST form a legal configuration: each
+///   pair is nested, or in different regions of a parallel state.
+/// Given: parallel p with regions l (l1, l2) and r (r1, r2); a transition on e from a.
+/// When: it is built with [l2, r2], [r2, l2], [l, l2], [l2, l], [l2, l2]; and with [l1, l2],
+///   [a, l1], [l2, r2, r1].
+/// Then: the first five build; the last three give ConflictingTargets.
+/// Kind: standard
+/// Catches: target sets that would make an illegal configuration.
 #[test]
 fn several_targets_must_fit_together() {
     let p = || {
@@ -367,6 +502,14 @@ fn several_targets_must_fit_together() {
     }
 }
 
+/// Rule: src/viz.rs: Mermaid and DOT output MUST mark shallow history as H, deep history as H*,
+///   and final states, and draw parallel states dashed.
+/// Given: a with x, history h and deep history d; final end; and a chart with parallel p.
+/// When: to_mermaid and to_dot render them.
+/// Then: the output contains each listed line, such as state "h (H)" as s3 and
+///   s5 [label="end", peripheries=2], and style=dashed for p.
+/// Kind: project
+/// Catches: history kinds or final states drawn like plain states.
 #[test]
 fn diagrams_mark_history_and_final_states() {
     let chart = statechart()
@@ -392,6 +535,13 @@ fn diagrams_mark_history_and_final_states() {
     assert!(dashed.contains("label=\"p\"; style=dashed;"), "{dashed}");
 }
 
+/// Rule: src/session.rs, SystemClock: wait_until MUST return once the time has come, and at once
+///   for a time in the past.
+/// Given: the system clock.
+/// When: it waits until 20 ms from now, and until 1 ms after the epoch.
+/// Then: the clock has reached the time; the second wait takes less than 1 s.
+/// Kind: project
+/// Catches: a clock that returns early, or sleeps for a past time.
 #[test]
 fn the_system_clock_waits_until_the_given_time() {
     let due = SystemClock.now_ms() + 20;
@@ -414,6 +564,14 @@ mod xml {
         format!("<scxml xmlns='http://www.w3.org/2005/07/scxml' version='1.0' datamodel='ecmascript'>{body}</scxml>")
     }
 
+    /// Rule: src/scxml.rs, LoadError: an XML or chart error MUST carry its cause as source(); an
+    ///   unsupported element has none.
+    /// Given: "<scxml" (broken XML); two states with id a; an unknown element.
+    /// When: from_str loads each.
+    /// Then: the first has a source; the second is Chart, and its source names "a"; the third has
+    ///   no source.
+    /// Kind: project
+    /// Catches: errors that drop their cause.
     #[test]
     fn errors_name_their_cause() {
         assert!(from_str("<scxml").unwrap_err().source().is_some());
@@ -423,7 +581,13 @@ mod xml {
         assert!(from_str(&doc("<state><nope/></state>")).unwrap_err().source().is_none());
     }
 
-    /// The limit is on depth. Many elements next to each other are fine.
+    /// Rule: src/scxml.rs: documents nested more than 100 levels MUST be refused; many elements side
+    ///   by side MUST NOT count toward the limit.
+    /// Given: 99 and 101 nested states; 300 pairs of state > state side by side.
+    /// When: from_str loads each.
+    /// Then: Ok; Invalid; Ok.
+    /// Kind: project
+    /// Catches: a limit on the number of elements instead of depth.
     #[test]
     fn the_nesting_limit_counts_depth_only() {
         let deep = |n: usize| doc(&format!("{}{}", "<state>".repeat(n), "</state>".repeat(n)));
@@ -432,6 +596,13 @@ mod xml {
         assert!(from_str(&doc(&"<state><state/></state>".repeat(300))).is_ok());
     }
 
+    /// Rule: src/scxml.rs: a top-level <script> MUST
+    ///   run at start; a <script> as a child of <state> is refused as unsupported.
+    /// Given: a chart with data x and a top-level script x = 1; a chart with a script in a state.
+    /// When: the first starts; the second is loaded.
+    /// Then: x is 1; the second gives Unsupported.
+    /// Kind: project
+    /// Catches: a top-level script skipped, or a misplaced one ignored silently.
     #[test]
     fn a_script_runs_only_at_the_top() {
         let s = Session::start(
@@ -465,6 +636,14 @@ mod xml {
         (failed == Some(false.into())).then_some(data)
     }
 
+    /// Rule: src/ecma.rs: a script MUST assign only to existing array indexes and keys; other
+    ///   targets MUST raise error.execution.
+    /// Given: a = [1, 2, 3], o = {k: 1}, n = 0.
+    /// When: a[1] = 9; o.k = 2 runs; o['k'] = 3 runs; and each of a[0.5] = 9, a[-1] = 9,
+    ///   return = 1, function = 1, o[k] = 1.
+    /// Then: a = [1, 9, 3], o.k = 2; o.k = 3; and an error for each of the last five.
+    /// Kind: project
+    /// Catches: assignments that invent keys or accept invalid targets.
     #[test]
     fn scripts_assign_to_existing_places_only() {
         let with = |a: Value, k: i64, n: i64| Some(json!({"a": a, "o": {"k": k}, "n": n}));
@@ -475,6 +654,14 @@ mod xml {
         }
     }
 
+    /// Rule: ECMA-262, automatic semicolon insertion: a line break MUST end a statement, also one
+    ///   inside a block comment; without one, two statements on a line MUST be an error.
+    /// Given: n = 4 and o.k = 5 separated by "; ", a newline, a block comment with a newline, a line
+    ///   comment; and by nothing, or a comment without a newline.
+    /// When: each script runs.
+    /// Then: n = 4 and o.k = 5 for the first four; an error for the last two.
+    /// Kind: standard
+    /// Catches: comments that swallow the line break, or statements run together.
     #[test]
     fn statements_end_at_a_line_break_also_inside_a_comment() {
         let want = Some(json!({"a": [1, 2, 3], "o": {"k": 5}, "n": 4}));
@@ -485,6 +672,13 @@ mod xml {
         assert_eq!(after("n = 4 /* same line */ o.k = 5"), None);
     }
 
+    /// Rule: src/expr.rs: an expression MUST have at most 1000 operators in a chain, and nesting MUST
+    ///   be counted where it occurs, not added up.
+    /// Given: n = 0 + 1 ... with 1000 and 1001 terms; (1) + repeated 200 times; 100 nested brackets.
+    /// When: each script runs.
+    /// Then: n = 1000; error; n = 200; error.
+    /// Kind: project
+    /// Catches: a limit off by one, or one that adds up separate brackets.
     #[test]
     fn expressions_have_length_and_depth_limits() {
         let n = |v: i64| Some(json!({"a": [1, 2, 3], "o": {"k": 1}, "n": v}));
@@ -495,6 +689,14 @@ mod xml {
         assert_eq!(after(&format!("n = {}1{}", "(".repeat(100), ")".repeat(100))), None);
     }
 
+    /// Rule: ECMA-262: number literals in decimal, exponent and hex notation, comparisons, and loose
+    ///   equality with null MUST give JavaScript's values.
+    /// Given: 18 expressions such as 1.5e2, 0x1f, 1 <= 1, null == undefined, null == 0,
+    ///   parseFloat('+1.5x'), String(1e21), [1, 2] + 'x'; and n = return, n = 1e, n = 1 2.
+    /// When: each is assigned to n.
+    /// Then: each gives its value in the table; the last three are errors.
+    /// Kind: standard
+    /// Catches: wrong literal parsing, or null loosely equal to 0 or "".
     #[test]
     fn literals_and_comparisons() {
         for (src, want) in [

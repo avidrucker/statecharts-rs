@@ -127,6 +127,16 @@ pub fn event_matches(descriptors: &str, name: &str) -> bool {
 mod tests {
     use super::event_matches;
 
+    /// Rule: W3C SCXML 3.12.1. A descriptor MUST match an event equal to it or starting with it and
+    ///   a "."; "*" matches all; "error.*" and "error." match as "error"; a list matches if any
+    ///   item does.
+    /// Given: the pairs in the test.
+    /// When: event_matches is called on each.
+    /// Then: error matches error.network.timeout; error.* matches error; error. matches error.x;
+    ///   "foo bar" matches bar.baz; * matches anything; err does not match error; error.network
+    ///   does not match error; "" matches nothing.
+    /// Kind: standard
+    /// Catches: plain string prefixes (err matching error), or longer descriptors matching.
     #[test]
     fn matches_on_token_boundaries() {
         assert!(event_matches("error", "error.network.timeout"));

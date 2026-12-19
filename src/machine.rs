@@ -1432,6 +1432,14 @@ fn invoke_spec<'a>(chart: &'a Chart, inv: &Invocation) -> Option<&'a Invoke> {
 mod tests {
     use super::*;
 
+    /// Rule: W3C SCXML 6.2.2 (CSS2 time values); src/machine.rs, parse_delay: "s" and "ms" values,
+    ///   with spaces, a number (ms) and null (0) MUST parse; words, negative values, arrays and
+    ///   "inf" MUST be errors.
+    /// Given: "1s", ".5s", "1.5s", "100ms", " 2 s ", 250, null; and "soon", "-1s", -5, [1], "inf".
+    /// When: parse_delay reads each.
+    /// Then: 1000, 500, 1500, 100, 2000, 250, 0; and an error for each of the rest.
+    /// Kind: standard
+    /// Catches: units misread, or negative and infinite delays accepted.
     #[test]
     fn delays() {
         for (v, ms) in [

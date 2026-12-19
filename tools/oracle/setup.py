@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare fulcrologic/statecharts to run on nbb, without Maven.
 
-Usage: setup.py PATH_TO_STATECHARTS_CHECKOUT   (then: npm install nbb@1.6.215)
+Usage: setup.py PATH_TO_STATECHARTS_CHECKOUT   (then: pnpm install, in tools/oracle)
 
 Copies the sources to src/ and the specs to test/, and applies the platform patches.
 None of them touches engine logic: macros are exposed to the interpreter, clojure.spec

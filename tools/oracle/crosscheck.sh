@@ -24,7 +24,7 @@ echo "== Rust"
 DIFFERENTIAL_CASES="$work/cases.json" cargo test --quiet --manifest-path "$crate/Cargo.toml" \
   --test differential same_behavior_as_the_python_port || status=1
 
-[ -d "$here/node_modules/nbb" ] || (cd "$here" && npm ci --silent)
+[ -d "$here/node_modules/nbb" ] || (cd "$here" && pnpm install --frozen-lockfile --silent)
 (cd "$work" && "$python" "$here/setup.py" "$clj")
 export NODE_OPTIONS="--import $here/h.mjs"
 cp="$work/src:$here/stubs:$here/cljs"

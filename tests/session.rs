@@ -654,7 +654,8 @@ fn ending_runs_exit_content_and_reports_output() {
         .unwrap();
     let (mut s, log) = logged(chart, &ManualClock::new());
     s.send("end").unwrap();
-    assert!(!s.is_running() && s.in_state("end"));
+    assert!(!s.is_running() && s.configuration().is_empty());
+    assert_eq!(s.memory().final_state(), Some("end"));
     assert_eq!(s.memory().output(), &json!({"code": 7}));
     assert_eq!(*log.borrow(), ["bye"]);
     assert_eq!(s.next_due(), None);

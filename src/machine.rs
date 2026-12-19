@@ -275,6 +275,7 @@ impl Machine {
             data_initialized: BTreeSet::new(),
             given: BTreeSet::new(),
             cancelled: Vec::new(),
+            final_state: None,
             invocations: BTreeMap::new(),
             next_id: 0,
             output: Value::Null,
@@ -567,12 +568,15 @@ impl<'a> Run<'a> {
     /// compute the output. The configuration is kept so callers can inspect it.
     fn exit_interpreter(&mut self) {
         let chart = self.chart;
+        // Every state is left, so an ended session is in none (SCXML Appendix D).
         for i in self.active.clone().into_iter().rev() {
             let node = chart.node(i);
             self.run_blocks(&node.on_exit);
             self.cancel_invocations(i);
+            self.active.remove(&i);
             if node.kind == Kind::Final && node.parent == Some(ROOT) {
                 self.mem.output = self.done_data(i);
+                self.mem.final_state = Some(node.id.clone());
             }
         }
         self.run_blocks(&chart.node(ROOT).on_exit);
@@ -1282,6 +1286,7 @@ impl<'a> Run<'a> {
             data_initialized: BTreeSet::new(),
             given: BTreeSet::new(),
             cancelled: Vec::new(),
+            final_state: None,
             invocations: BTreeMap::new(),
             next_id: 0,
             output: Value::Null,

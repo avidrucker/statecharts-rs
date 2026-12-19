@@ -41,6 +41,10 @@ pub struct WorkingMemory {
     pub(crate) next_id: u64,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub(crate) output: Value,
+    /// The top-level `<final>` that ended the session. Its configuration is empty by
+    /// then, as in SCXML's exitInterpreter and fulcrologic/statecharts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) final_state: Option<String>,
 }
 
 /// How to find a child's chart again after a restart.
@@ -101,6 +105,13 @@ impl WorkingMemory {
     /// The final state's `done_data`, or null.
     pub fn output(&self) -> &Value {
         &self.output
+    }
+
+    /// The id of the top-level `<final>` that ended the session, once one has. The
+    /// session is then in no state at all. fulcrologic/statecharts has no such field;
+    /// see open question 1 in statecharts-py's `docs/open-questions.md`.
+    pub fn final_state(&self) -> Option<&str> {
+        self.final_state.as_deref()
     }
 
     /// The memory of a live child chart.

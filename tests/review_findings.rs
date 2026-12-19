@@ -524,8 +524,11 @@ fn reinvoking_a_service(agains: usize) -> Value {
           <transition event='again' target='p'/>
         </state>");
     let chart = scxml::from_str(&xml).unwrap();
-    let mut s =
-        Session::builder(Arc::new(Machine::new(chart))).clock(ManualClock::new()).start().unwrap();
+    // Registering the type makes the engine start `job` as a host invocation.
+    let machine = Machine::new(chart).with_host_invocation("http://example.com/service");
+    let mut s = Session::builder(Arc::new(machine)).clock(ManualClock::new()).start().unwrap();
+    let m = serde_json::to_value(s.memory()).unwrap();
+    assert!(m["invocations"].get("job").is_some(), "job must be running: {m}");
     for _ in 0..agains {
         s.send("again").unwrap();
         s.run_until_idle().unwrap();
@@ -535,7 +538,7 @@ fn reinvoking_a_service(agains: usize) -> Value {
 
 /// Rule: src/machine.rs: an invoke id that is invoked again MUST be removed from the cancelled
 ///   list, so the new invocation's events count.
-/// Given: p invokes job, of a type the engine does not run itself; again re-enters p.
+/// Given: p invokes job, of a type registered for the host to run; again re-enters p.
 /// When: again is sent 3 times.
 /// Then: the memory has no cancelled list.
 /// Kind: project

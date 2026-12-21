@@ -123,6 +123,7 @@ on_each! {
     many_workers_keep_every_sessions_order
     one_session_does_not_hold_up_another
     removing_a_session_removes_its_events
+    a_finished_child_s_delayed_send_is_discarded
     unreadable_rows_are_failures_of_their_event
     workers_may_create_the_tables_at_once
     effects_reach_the_host
@@ -483,6 +484,40 @@ fn a_session_needs_a_new_id_and_an_event_a_session<D: Db>(db: &D) {
     assert!(rt.memory(&generated).unwrap().is_some());
     rt.send_after("s", numbered(2), Duration::from_millis(5)).unwrap();
     assert_eq!((rt.tick().unwrap(), rt.next_due().unwrap()), (0, Some(5)));
+}
+
+/// Rule: W3C SCXML 6.2 (send, delay): if the session ends before the delay elapses, the
+///   processor MUST discard the message.
+/// Given: each store; s invokes kid; kid sends late to #_parent with a delay of 1 s, then
+///   finishes at once.
+/// When: 1 s passes and a tick runs.
+/// Then: s is still in p (late was not delivered), and nothing is due.
+/// Kind: standard
+/// Catches: a finished child's delayed send kept and delivered after the child ended.
+fn a_finished_child_s_delayed_send_is_discarded<D: Db>(db: &D) {
+    let kid = statechart()
+        .child(
+            state("c")
+                .on_entry(send("late").target("#_parent").delay(1000))
+                .transition(eventless().target("end")),
+        )
+        .child(final_state("end"))
+        .build()
+        .unwrap();
+    let chart = statechart()
+        .child(state("p").invoke(Invoke::chart(kid).id("kid")).on("late", "got"))
+        .child(state("got"))
+        .build()
+        .unwrap();
+    let clock = ManualClock::new();
+    let mut rt = runtime(db, &clock, &Arc::new(Machine::new(chart)));
+    rt.start("c", options("s")).unwrap();
+    while rt.tick().unwrap() > 0 {}
+    clock.advance(SECOND);
+    while rt.tick().unwrap() > 0 {}
+    let config = rt.memory("s").unwrap().unwrap().configuration().clone();
+    assert!(config.contains("p") && !config.contains("got"), "{config:?}");
+    assert_eq!(rt.next_due().unwrap(), None);
 }
 
 /// Rule: src/store.rs, module docs: removing a session MUST remove its queued events, so a new session with the same

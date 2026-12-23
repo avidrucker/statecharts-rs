@@ -94,6 +94,11 @@ jobs:
           repository: avidrucker/statecharts-py
           ref: ${{ inputs.py_ref }}
           path: _py
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.clj_repo }}
+          ref: ${{ inputs.clj_ref }}
+          path: _clj
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -102,6 +107,7 @@ jobs:
           set -- $BOUNDS
           size=$(python3 tools/enumerate_differential.py _py $BOUNDS --count)
           py=$(git -C _py rev-parse --short HEAD)
-          msg="All 8 shards passed. For every chart with at most $1 states, $2 events and $3 transitions (the class in tools/enumerate_differential.py), and every sequence of $4 events: statecharts-py $py, this crate ${GITHUB_SHA::7} and ${{ inputs.clj_repo }}@${{ inputs.clj_ref }} (sync and async) agree on every step. $size."
+          clj=$(git -C _clj rev-parse --short HEAD)
+          msg="All 8 shards passed. For every chart with at most $1 states, $2 events and $3 transitions (the class in tools/enumerate_differential.py), and every sequence of $4 events: statecharts-py $py, this crate ${GITHUB_SHA::7} and ${{ inputs.clj_repo }} $clj (sync and async) agree on every step. $size."
           echo "$msg"
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"

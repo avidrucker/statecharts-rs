@@ -65,8 +65,10 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 
 ## Results
 
-2026-12-23, bounds 2 2 2 3, statecharts-py `main`, this crate `main`, fork `main` (d6d7dc6): all 6,008 cases
-agree in Python, Rust, Clojure sync and Clojure async (both flavors).
+| Date | Bounds | Cases | Commits | Result |
+|---|---|---|---|---|
+| 2026-12-23 | 2 2 2 3 | 6,008 | statecharts-py `main`, this crate `main`, fork d6d7dc6 (one machine) | all agree |
+| 2026-12-23 | 3 2 2 3 | 79,968 | statecharts-py 35b667d, this crate (PR #15), fork `main` (CI run 51400509078, 8 shards, 149 to 223 s each) | all agree |
 
 ## Checking that the comparison can fail
 

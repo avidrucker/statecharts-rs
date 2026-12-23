@@ -6,6 +6,7 @@ name: exhaustive cross-check
 # the result: for every chart in the class and every event sequence of the given length, the engines agree.
 # What "agree" means, and what the class leaves out: tools/oracle/EQUIVALENCE.md.
 on:
+  pull_request:  # TEMPORARY, to test this workflow before merge
   workflow_dispatch:
     inputs:
       states:
@@ -34,7 +35,7 @@ permissions:
   contents: read
 
 env:
-  BOUNDS: ${{ inputs.states }} ${{ inputs.events }} ${{ inputs.transitions }} ${{ inputs.length }}
+  BOUNDS: ${{ inputs.states || '3' }} ${{ inputs.events || '2' }} ${{ inputs.transitions || '2' }} ${{ inputs.length || '3' }}
 
 jobs:
   shard:
@@ -50,12 +51,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: avidrucker/statecharts-py
-          ref: ${{ inputs.py_ref }}
+          ref: ${{ inputs.py_ref || 'main' }}
           path: _py
       - uses: actions/checkout@v4
         with:
-          repository: ${{ inputs.clj_repo }}
-          ref: ${{ inputs.clj_ref }}
+          repository: ${{ inputs.clj_repo || 'avidrucker/statecharts' }}
+          ref: ${{ inputs.clj_ref || 'main' }}
           path: _clj
       - uses: actions/setup-python@v5
         with:
@@ -92,7 +93,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: avidrucker/statecharts-py
-          ref: ${{ inputs.py_ref }}
+          ref: ${{ inputs.py_ref || 'main' }}
           path: _py
       - uses: actions/setup-python@v5
         with:
@@ -102,6 +103,6 @@ jobs:
           set -- $BOUNDS
           size=$(python3 tools/enumerate_differential.py _py $BOUNDS --count)
           py=$(git -C _py rev-parse --short HEAD)
-          msg="All 8 shards passed. For every chart with at most $1 states, $2 events and $3 transitions (the class in tools/enumerate_differential.py), and every sequence of $4 events: statecharts-py $py, this crate ${GITHUB_SHA::7} and ${{ inputs.clj_repo }}@${{ inputs.clj_ref }} (sync and async) agree on every step. $size."
+          msg="All 8 shards passed. For every chart with at most $1 states, $2 events and $3 transitions (the class in tools/enumerate_differential.py), and every sequence of $4 events: statecharts-py $py, this crate ${GITHUB_SHA::7} and ${{ inputs.clj_repo || 'avidrucker/statecharts' }}@${{ inputs.clj_ref || 'main' }} (sync and async) agree on every step. $size."
           echo "$msg"
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"

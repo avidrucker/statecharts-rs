@@ -15,6 +15,14 @@ charts, and a seed. The same count and seed give the same charts. With `--order-
 transitions also raise events and make writes that do not commute, and guards read them, so a
 wrong order of actions changes the states that are reached.
 
+To check every chart in a bounded class instead of random ones:
+
+    tools/oracle/crosscheck.sh ../statecharts-py ../statecharts --exhaustive 3 2 2 3 [I/N]
+
+(at most 3 states, 2 events, 2 transitions; every sequence of 3 events; optionally shard I of N). In CI:
+Actions > exhaustive cross-check. What is compared, what the classes contain and leave out, and what a passing
+run proves: [EQUIVALENCE.md](EQUIVALENCE.md).
+
 What it does:
 
 1. `tools/generate_differential.py` makes the charts with statecharts-py and records each step.

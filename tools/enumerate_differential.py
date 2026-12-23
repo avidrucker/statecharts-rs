@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Enumerate every chart in a bounded class and record how statecharts-py runs it.
+
+Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--shard I/N] [--count] > cases.json
+
+The class, for the given bounds:
+
+- Structure: every ordered tree of 1 to STATES states under <scxml>. Each state is a <state> (atomic or
+  compound), a <parallel> (2 or more children, none of them final) or a <final> (a leaf, never the first child
+  of <scxml> or of a compound state, which would be entered at once). The default initial state is used.
+- Transitions: every list of 0 to TRANSITIONS transitions. Each has a source (any state that is not final); a
+  trigger, one of the events e1..eEVENTS, or none (eventless, guarded by cond="N < 2" and adding 1 to N, so
+  eventless loops stop); a target, none (targetless) or any one state; and a type, external, or internal when
+  every target is a proper descendant of the source (otherwise the two types behave the same). Transitions of
+  one source keep their order, which sets their priority; sources follow document order.
+- Inputs: every sequence of exactly LENGTH events from e1..eEVENTS. Shorter sequences are prefixes of these.
+
+States are named s1, s2, ... in document order, so each chart in the class appears exactly once.
+
+Each case records the same steps as generate_differential.py: after the start and after each event, the
+sorted active states, the new part of the trace T (entries, exits and transition actions, in order), and
+whether the session is still running. tests/differential.rs and tools/oracle/diff.cljs replay them.
+
+With --shard I/N (I from 0 to N-1), only the charts whose number in the enumeration leaves remainder I when
+divided by N; the N shards together are the whole class. With --count, prints how many charts and cases the bounds
+give (all shards), and records nothing.
+"""
+
+import itertools
+import json
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+repo = sys.argv[1]
+max_states, n_events, max_transitions, length = (int(a) for a in sys.argv[2:6])
+EVENTS = [f"e{i}" for i in range(1, n_events + 1)]
+shard, shards = 0, 1
+if "--shard" in sys.argv:
+    shard, shards = (int(x) for x in sys.argv[sys.argv.index("--shard") + 1].split("/"))
+    assert 0 <= shard < shards, "--shard I/N needs 0 <= I < N"
+
+
+def forests(n):
+    """Every list of sibling subtrees with exactly n states in total."""
+    if n == 0:
+        yield []
+        return
+    for k in range(1, n + 1):
+        for first in trees(k):
+            for rest in forests(n - k):
+                yield [first, *rest]
+
+
+def trees(n):
+    if n == 1:
+        yield ("final", [])
+    for kind in ("state", "parallel"):
+        for kids in forests(n - 1):
+            if kids and kids[0][0] == "final":
+                continue
+            if kind == "parallel" and (len(kids) < 2 or any(c[0] == "final" for c in kids)):
+                continue
+            yield (kind, kids)
+
+
+def structures():
+    for n in range(1, max_states + 1):
+        for kids in forests(n):
+            if kids[0][0] != "final":
+                yield kids
+
+
+def numbered(kids):
+    """[(id, kind, path, node)] in document order."""
+    out = []
+
+    def walk(node, path):
+        out.append((f"s{len(out) + 1}", node[0], path, node))
+        for i, c in enumerate(node[1]):
+            walk(c, path + (i,))
+
+    for i, k in enumerate(kids):
+        walk(k, (i,))
+    return out
+
+
+def options(states):
+    opts = []
+    for si, (_, kind, sp, _) in enumerate(states):
+        if kind == "final":
+            continue
+        for trigger in [*EVENTS, None]:
+            for ti in [None, *range(len(states))]:
+                opts.append((si, trigger, ti, "external"))
+                tp = states[ti][2] if ti is not None else None
+                if tp is not None and len(tp) > len(sp) and tp[: len(sp)] == sp:
+                    opts.append((si, trigger, ti, "internal"))
+    return opts
+
+
+def transition_lists(opts):
+    """Every list of 0..max_transitions options, sorted by source (stable within a source)."""
+    for t in range(max_transitions + 1):
+        for combo in itertools.product(opts, repeat=t):
+            if all(combo[i][0] <= combo[i + 1][0] for i in range(t - 1)):
+                yield combo
+
+
+def count_lists(opts):
+    sizes = {}
+    for o in opts:
+        sizes[o[0]] = sizes.get(o[0], 0) + 1
+    sizes = list(sizes.values())
+
+    @lru_cache(None)
+    def ways(i, left):
+        if i == len(sizes):
+            return 1 if left == 0 else 0
+        return sum(sizes[i] ** k * ways(i + 1, left - k) for k in range(left + 1))
+
+    return sum(ways(0, t) for t in range(max_transitions + 1))
+
+
+def trace(text):
+    return f"<assign location=\"T\" expr=\"T + '{text};'\"/>"
+
+
+def render(states, transitions):
+    by_source = {}
+    for tr in transitions:
+        by_source.setdefault(tr[0], []).append(tr)
+    index = {id(node): i for i, (_, _, _, node) in enumerate(states)}
+
+    def element(node):
+        i = index[id(node)]
+        sid, kind = states[i][0], states[i][1]
+        body = [f"<onentry>{trace('+' + sid)}</onentry>", f"<onexit>{trace('-' + sid)}</onexit>"]
+        body += [element(c) for c in node[1]]
+        for k, (_, trigger, ti, typ) in enumerate(by_source.get(i, [])):
+            attrs, content = [], [trace(f"{sid}.t{k}")]
+            if trigger is None:
+                attrs.append('cond="N &lt; 2"')
+                content.append('<assign location="N" expr="N + 1"/>')
+            else:
+                attrs.append(f'event="{trigger}"')
+            if ti is not None:
+                attrs.append(f'target="{states[ti][0]}"')
+            if typ == "internal":
+                attrs.append('type="internal"')
+            body.append(f"<transition {' '.join(attrs)}>{''.join(content)}</transition>")
+        return f'<{kind} id="{sid}">{"".join(body)}</{kind}>'
+
+    roots = [node for (_, _, path, node) in states if len(path) == 1]
+    return (
+        '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript">'
+        '<datamodel><data id="T" expr="\'\'"/><data id="N" expr="0"/></datamodel>'
+        + "".join(element(r) for r in roots)
+        + "</scxml>"
+    )
+
+
+def charts():
+    for kids in structures():
+        states = numbered(kids)
+        for transitions in transition_lists(options(states)):
+            yield render(states, transitions)
+
+
+def main():
+    sequences = [list(s) for s in itertools.product(EVENTS, repeat=length)]
+    if "--count" in sys.argv:
+        n = sum(count_lists(options(numbered(kids))) for kids in structures())
+        print(f"{n} charts, {n * len(sequences)} cases ({len(sequences)} event sequences each)")
+        return
+    sys.path.insert(0, str(Path(repo) / "src"))
+    from statecharts import initialize, make_chart, make_env, process_event
+    from statecharts.ecma import EcmaExecutionModel
+    from statecharts.scxml import load_string
+
+    def snapshot(wm, skip):
+        t = wm.datamodel["T"]
+        return {"states": sorted(wm.configuration), "trace": t[skip:], "running": wm.running}, len(t)
+
+    out = sys.stdout
+    out.write("[")
+    first = True
+    for number, xml in enumerate(charts()):
+        if number % shards != shard:
+            continue
+        chart = make_chart(load_string(xml)[0])
+        for events in sequences:
+            env = make_env(chart, execution_model=EcmaExecutionModel())
+            wm = initialize(env)
+            step, seen = snapshot(wm, 0)
+            steps = [step]
+            for e in events:
+                wm = process_event(env, wm, e)
+                step, seen = snapshot(wm, seen)
+                steps.append(step)
+            out.write(("" if first else ",") + json.dumps({"xml": xml, "events": events, "steps": steps},
+                                                          separators=(",", ":")))
+            first = False
+    out.write("]")
+
+
+main()

@@ -1,0 +1,80 @@
+# What "the engines agree" means
+
+The cross-checks (`crosscheck.sh`, and the workflows `cross-check engines` and `exhaustive cross-check`)
+compare statecharts-py, this crate and the Clojure library (fulcrologic/statecharts, or the fork). Tony's
+library is the reference: where they differ, the ports are wrong unless a decision says otherwise (see
+statecharts-py `docs/open-questions.md`).
+
+## What is compared
+
+A **case** is a chart and a sequence of external events. Each engine starts the chart, then takes the events
+one at a time. After the start and after each event (a **step**), it reports:
+
+| Field | What it is |
+|---|---|
+| `states` | The active states, sorted by name. |
+| `trace` | What ran during the step, in order: `+s` when `s` is entered, `-s` when it is exited, `s.tK` when transition K of `s` runs its content, `s.initial` for an `<initial>` transition, `h.default` for a history default. Every chart writes these with `<assign>` to the variable `T`. |
+| `running` | Whether the session has not ended. |
+
+Two engines **agree on a case** when every step is equal in all three fields. Statecharts-py records the
+steps; this crate (`tests/differential.rs`) and the Clojure engine (`diff.cljs`) must reproduce them, and the
+Clojure async engine must reproduce its sync engine (`diff_async.cljs`).
+
+So the comparison covers: which transitions are enabled and chosen (including conflicts, document order and
+priority), exit and entry sets and their order, the order of all executable content, history, final states
+and the end of a session, eventless transitions, and internal events.
+
+## What is not compared
+
+- **Data values.** Only the trace and the guards see the data. On the Clojure side the charts read and write
+  plain atoms, not Tony's data model, so data model semantics (`<data>`, binding, `<assign>` to locations)
+  are not checked here; IRP tests and each repo's own tests cover them.
+- **Expressions.** The ports evaluate ECMAScript; the Clojure side gets functions translated from a fixed set
+  of expressions (`cljs/oracle/chart.cljs`). Agreement holds for that set only.
+- **Elements the charts never contain:** `<send>` (delays, targets), `<cancel>`, `<invoke>`, `<script>`,
+  `<log>`, `donedata`, error events (`error.execution`, `error.communication`), late binding.
+- **What only one implementation has:** persistence (statecharts-py, this crate, statecharts-sql), the
+  Fulcro integration, event loops.
+
+## The two classes of charts
+
+**Random** (`tools/generate_differential.py COUNT SEED`): nested and parallel states, finals, shallow and deep
+history, explicit `<initial>`, eventless and internal transitions, transitions to several states, guards
+(`In()`, data), `<raise>`, `done.state` events; with `--order-sensitive`, writes that do not commute and
+guards that read them. Each run samples COUNT charts; it shows only that those charts agree.
+
+**Exhaustive** (`tools/enumerate_differential.py STATES EVENTS TRANSITIONS LENGTH`): every chart in a class
+defined by the bounds, each exactly once (states are named in document order), and every event sequence of
+length LENGTH. The class: trees of up to STATES states (state, parallel, final); default initial states; up to
+TRANSITIONS transitions, each with any source that is not final, an event or none (eventless), no target or
+any one target, external, or internal where that differs. A run that passes proves, for that class:
+
+> For every chart in the class and every sequence of LENGTH events, the engines agree on every step.
+
+It does not yet include history, explicit `<initial>`, `<raise>`, guards other than the eventless counter,
+transitions to several states, or `done.state` events. Those are only sampled by the random class. Adding one
+to the enumerator multiplies the class's size.
+
+Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, about 86 cases a second):
+
+| Bounds (states, events, transitions, length) | Charts | Cases | Time, one machine |
+|---|---|---|---|
+| 2 2 2 3 | 751 | 6,008 | about 2 min |
+| 3 2 2 3 (workflow default) | 9,996 | 79,968 | about 22 min; about 3 min a shard with 8 shards |
+| 3 2 3 3 | 210,768 | 1,686,144 | about 8 h |
+
+## Results
+
+2026-12-23, bounds 2 2 2 3, statecharts-py `main`, this crate `main`, fork `main` (d6d7dc6): all 6,008 cases
+agree in Python, Rust, Clojure sync and Clojure async (both flavors).
+
+## Checking that the comparison can fail
+
+With the same 6,008 cases, each planted bug was reported:
+
+| Planted bug | Cases that differ |
+|---|---|
+| Clojure sync: internal transitions treated as external (`(= :internal (:type t))` → `false`) | 554 |
+| Clojure sync: states exited in reverse order (`reverse` around `in-exit-order` in `exit-states!`) | 1,524 |
+| Clojure async only: internal treated as external | 554 in each async flavor |
+| Rust: internal treated as external (`if false && e.t.internal ...`, `src/machine.rs`) | 554 |

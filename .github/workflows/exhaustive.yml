@@ -1,0 +1,107 @@
+name: exhaustive cross-check
+
+# Only when started by hand: Actions > exhaustive cross-check > Run workflow.
+# Runs every chart in a bounded class (tools/enumerate_differential.py) through statecharts-py, this crate and
+# the Clojure library (sync, and async against sync), in 8 shards. If every shard passes, the last job states
+# the result: for every chart in the class and every event sequence of the given length, the engines agree.
+# What "agree" means, and what the class leaves out: tools/oracle/EQUIVALENCE.md.
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: Most states in a chart
+        default: "3"
+      events:
+        description: Number of events (e1, e2, ...)
+        default: "2"
+      transitions:
+        description: Most transitions in a chart
+        default: "2"
+      length:
+        description: Events in each sequence
+        default: "3"
+      py_ref:
+        description: avidrucker/statecharts-py branch, tag or commit
+        default: main
+      clj_repo:
+        description: Clojure library repository (the fork, or fulcrologic/statecharts)
+        default: avidrucker/statecharts
+      clj_ref:
+        description: Clojure library branch, tag or commit
+        default: main
+
+permissions:
+  contents: read
+
+env:
+  BOUNDS: ${{ inputs.states }} ${{ inputs.events }} ${{ inputs.transitions }} ${{ inputs.length }}
+
+jobs:
+  shard:
+    name: shard ${{ matrix.shard }} of 8
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: avidrucker/statecharts-py
+          ref: ${{ inputs.py_ref }}
+          path: _py
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.clj_repo }}
+          ref: ${{ inputs.clj_ref }}
+          path: _clj
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: tools/oracle/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install nbb
+        run: pnpm install --frozen-lockfile
+        working-directory: tools/oracle
+      - name: Cross-check every chart in the shard
+        env:
+          WORK: ${{ runner.temp }}/work
+          SHARD: ${{ matrix.shard }}
+        run: tools/oracle/crosscheck.sh _py _clj --exhaustive $BOUNDS "$SHARD/8"
+      - name: Keep the differences
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exhaustive-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/work/diffs.json
+          if-no-files-found: ignore
+
+  result:
+    needs: shard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: avidrucker/statecharts-py
+          ref: ${{ inputs.py_ref }}
+          path: _py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: State the result
+        run: |
+          set -- $BOUNDS
+          size=$(python3 tools/enumerate_differential.py _py $BOUNDS --count)
+          py=$(git -C _py rev-parse --short HEAD)
+          msg="All 8 shards passed. For every chart with at most $1 states, $2 events and $3 transitions (the class in tools/enumerate_differential.py), and every sequence of $4 events: statecharts-py $py, this crate ${GITHUB_SHA::7} and ${{ inputs.clj_repo }}@${{ inputs.clj_ref }} (sync and async) agree on every step. $size."
+          echo "$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"

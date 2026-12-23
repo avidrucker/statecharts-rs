@@ -51,7 +51,8 @@ any one target, external, or internal where that differs. A run that passes prov
 
 > For every chart in the class and every sequence of LENGTH events, the engines agree on every step.
 
-It does not yet include history, explicit `<initial>`, `<raise>`, guards other than the eventless counter,
+Every gap below, and every element under "What is not compared", has its own issue; the list and the order to
+work them are in issue #29. It does not yet include history, explicit `<initial>`, `<raise>`, guards other than the eventless counter,
 transitions to several states, or `done.state` events. Those are only sampled by the random class. Adding one
 to the enumerator multiplies the class's size.
 

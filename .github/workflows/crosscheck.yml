@@ -1,0 +1,83 @@
+name: cross-check engines
+
+# Only when started by hand: Actions > cross-check engines > Run workflow.
+# Runs tools/oracle/crosscheck.sh: statecharts-py makes random charts and records each step,
+# then this crate and the Clojure library (sync, and async against sync) replay them.
+# Fails if any engine differs. The same count and seed always give the same charts.
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: Charts per mode
+        default: "1000"
+      seed:
+        description: Random seed
+        default: "101"
+      py_ref:
+        description: avidrucker/statecharts-py branch, tag or commit
+        default: main
+      clj_repo:
+        description: Clojure library repository (the fork, or fulcrologic/statecharts)
+        default: avidrucker/statecharts
+      clj_ref:
+        description: Clojure library branch, tag or commit
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  crosscheck:
+    name: ${{ matrix.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # plain: random charts. order-sensitive: transitions raise events and make writes that
+        # do not commute, so a wrong order of actions changes the states reached.
+        mode: [plain, order-sensitive]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: avidrucker/statecharts-py
+          ref: ${{ inputs.py_ref }}
+          path: _py
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.clj_repo }}
+          ref: ${{ inputs.clj_ref }}
+          path: _clj
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: tools/oracle/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install nbb
+        run: pnpm install --frozen-lockfile
+        working-directory: tools/oracle
+      - name: Cross-check
+        env:
+          WORK: ${{ runner.temp }}/work
+          COUNT: ${{ inputs.count }}
+          SEED: ${{ inputs.seed }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          flag=""; [ "$MODE" = order-sensitive ] && flag=--order-sensitive
+          tools/oracle/crosscheck.sh _py _clj "$COUNT" "$SEED" $flag
+      - name: Keep the differences
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crosscheck-${{ matrix.mode }}
+          path: |
+            ${{ runner.temp }}/work/cases.json
+            ${{ runner.temp }}/work/diffs.json
+          if-no-files-found: ignore

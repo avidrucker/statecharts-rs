@@ -15,6 +15,11 @@ charts, and a seed. The same count and seed give the same charts. With `--order-
 transitions also raise events and make writes that do not commute, and guards read them, so a
 wrong order of actions changes the states that are reached.
 
+In CI: Actions > cross-check engines > Run workflow (`.github/workflows/crosscheck.yml`). It runs
+only when started by hand, with a count, a seed, and which statecharts-py and Clojure commits to
+use; it runs the plain and the order-sensitive charts in parallel, and keeps `cases.json` and
+`diffs.json` as an artifact when an engine differs.
+
 What it does:
 
 1. `tools/generate_differential.py` makes the charts with statecharts-py and records each step.

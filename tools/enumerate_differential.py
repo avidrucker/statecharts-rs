@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enumerate every chart in a bounded class and record how statecharts-py runs it.
 
-Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--shard I/N] [--count] > cases.json
+Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--shard I/N] [--count] > cases.json
 
 The class, for the given bounds:
 
@@ -13,6 +13,10 @@ The class, for the given bounds:
   eventless loops stop); a target, none (targetless) or any one state; and a type, external, or internal when
   every target is a proper descendant of the source (otherwise the two types behave the same). Transitions of
   one source keep their order, which sets their priority; sources follow document order.
+- History (with --history): each compound or parallel state has no <history>, a shallow one whose default
+  transition targets any one of its children, or a deep one whose default targets any one of its descendants.
+  History states are named h1, h2, ... in document order of their parents, and are also possible transition
+  targets. A history's default transition writes `h.default` to the trace.
 - Inputs: every sequence of exactly LENGTH events from e1..eEVENTS. Shorter sequences are prefixes of these.
 
 States are named s1, s2, ... in document order, so each chart in the class appears exactly once.
@@ -36,6 +40,7 @@ repo = sys.argv[1]
 max_states, n_events, max_transitions, length = (int(a) for a in sys.argv[2:6])
 EVENTS = [f"e{i}" for i in range(1, n_events + 1)]
 shard, shards = 0, 1
+with_history = "--history" in sys.argv
 if "--shard" in sys.argv:
     shard, shards = (int(x) for x in sys.argv[sys.argv.index("--shard") + 1].split("/"))
     assert 0 <= shard < shards, "--shard I/N needs 0 <= I < N"
@@ -85,15 +90,43 @@ def numbered(kids):
     return out
 
 
-def options(states):
+def histories(states):
+    """Every assignment of no history, or one history with its default target, to each compound or parallel state.
+
+    Yields lists of (history id, parent index, "shallow" or "deep", default target index); without --history,
+    only the empty list."""
+    eligible = [i for i, (_, kind, _, node) in enumerate(states) if node[1]] if with_history else []
+
+    def below(i, deep):
+        path = states[i][2]
+        return [j for j, (_, _, p, _) in enumerate(states)
+                if len(p) > len(path) and p[: len(path)] == path and (deep or len(p) == len(path) + 1)]
+
+    choices = [[None] + [("shallow", d) for d in below(i, False)] + [("deep", d) for d in below(i, True)]
+               for i in eligible]
+    for picked in itertools.product(*choices):
+        out = []
+        for i, choice in zip(eligible, picked):
+            if choice is not None:
+                out.append((f"h{len(out) + 1}", i, choice[0], choice[1]))
+        yield out
+
+
+def targets(states, hist):
+    """Every possible transition target: (id, path). A history state counts as a child of its parent."""
+    return [(sid, path) for sid, _, path, _ in states] + [(hid, states[p][2] + (-1,)) for hid, p, _, _ in hist]
+
+
+def options(states, hist):
+    tgts = targets(states, hist)
     opts = []
     for si, (_, kind, sp, _) in enumerate(states):
         if kind == "final":
             continue
         for trigger in [*EVENTS, None]:
-            for ti in [None, *range(len(states))]:
+            for ti in [None, *range(len(tgts))]:
                 opts.append((si, trigger, ti, "external"))
-                tp = states[ti][2] if ti is not None else None
+                tp = tgts[ti][1] if ti is not None else None
                 if tp is not None and len(tp) > len(sp) and tp[: len(sp)] == sp:
                     opts.append((si, trigger, ti, "internal"))
     return opts
@@ -126,7 +159,9 @@ def trace(text):
     return f"<assign location=\"T\" expr=\"T + '{text};'\"/>"
 
 
-def render(states, transitions):
+def render(states, hist, transitions):
+    tgts = targets(states, hist)
+    history_of = {p: (hid, typ, d) for hid, p, typ, d in hist}
     by_source = {}
     for tr in transitions:
         by_source.setdefault(tr[0], []).append(tr)
@@ -136,6 +171,10 @@ def render(states, transitions):
         i = index[id(node)]
         sid, kind = states[i][0], states[i][1]
         body = [f"<onentry>{trace('+' + sid)}</onentry>", f"<onexit>{trace('-' + sid)}</onexit>"]
+        if i in history_of:
+            hid, typ, d = history_of[i]
+            body.append(f'<history id="{hid}" type="{typ}"><transition target="{states[d][0]}">'
+                        f"{trace(hid + '.default')}</transition></history>")
         body += [element(c) for c in node[1]]
         for k, (_, trigger, ti, typ) in enumerate(by_source.get(i, [])):
             attrs, content = [], [trace(f"{sid}.t{k}")]
@@ -145,7 +184,7 @@ def render(states, transitions):
             else:
                 attrs.append(f'event="{trigger}"')
             if ti is not None:
-                attrs.append(f'target="{states[ti][0]}"')
+                attrs.append(f'target="{tgts[ti][0]}"')
             if typ == "internal":
                 attrs.append('type="internal"')
             body.append(f"<transition {' '.join(attrs)}>{''.join(content)}</transition>")
@@ -163,14 +202,16 @@ def render(states, transitions):
 def charts():
     for kids in structures():
         states = numbered(kids)
-        for transitions in transition_lists(options(states)):
-            yield render(states, transitions)
+        for hist in histories(states):
+            for transitions in transition_lists(options(states, hist)):
+                yield render(states, hist, transitions)
 
 
 def main():
     sequences = [list(s) for s in itertools.product(EVENTS, repeat=length)]
     if "--count" in sys.argv:
-        n = sum(count_lists(options(numbered(kids))) for kids in structures())
+        n = sum(count_lists(options(states, hist))
+                for states in map(numbered, structures()) for hist in histories(states))
         print(f"{n} charts, {n * len(sequences)} cases ({len(sequences)} event sequences each)")
         return
     sys.path.insert(0, str(Path(repo) / "src"))

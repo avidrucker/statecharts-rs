@@ -47,12 +47,14 @@ guards that read them. Each run samples COUNT charts; it shows only that those c
 defined by the bounds, each exactly once (states are named in document order), and every event sequence of
 length LENGTH. The class: trees of up to STATES states (state, parallel, final); default initial states; up to
 TRANSITIONS transitions, each with any source that is not final, an event or none (eventless), no target or
-any one target, external, or internal where that differs. A run that passes proves, for that class:
+any one target, external, or internal where that differs. With `--history`, each compound or parallel state
+also has no `<history>`, a shallow one (default: any one child) or a deep one (default: any one descendant),
+and transitions may target history states. A run that passes proves, for that class:
 
 > For every chart in the class and every sequence of LENGTH events, the engines agree on every step.
 
 Every gap below, and every element under "What is not compared", has its own issue; the list and the order to
-work them are in issue #29. It does not yet include history, explicit `<initial>`, `<raise>`, guards other than the eventless counter,
+work them are in issue #29. It does not yet include explicit `<initial>`, `<raise>`, guards other than the eventless counter,
 transitions to several states, or `done.state` events. Those are only sampled by the random class. Adding one
 to the enumerator multiplies the class's size.
 
@@ -63,6 +65,15 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 | 2 2 2 3 | 751 | 6,008 | about 2 min |
 | 3 2 2 3 (workflow default) | 9,996 | 79,968 | about 22 min; about 3 min a shard with 8 shards |
 | 3 2 3 3 | 210,768 | 1,686,144 | about 8 h |
+| 2 2 2 3 `--history` | 2,181 | 17,448 | about 7 min |
+| 3 1 2 2 `--history` | 33,708 | 33,708 | about 16 min |
+| 3 2 2 3 `--history` | 74,755 | 598,040 | about 2 h; 18 to 38 min a shard with 8 shards in CI |
+
+**Smallest bounds that test history.** Deep and shallow history differ only when the history's parent has a
+grandchild, so at least 3 states. History changes anything only when the active states are not the defaults at
+the time it records, so at least 2 transitions (one to move away from the defaults, one to leave and re-enter).
+With 2 states, Rust with deep history treated as shallow still agrees on all 17,448 cases, so a 2-state run
+proves nothing about deep history.
 
 ## Results
 
@@ -70,6 +81,9 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 |---|---|---|---|---|
 | 2026-12-23 | 2 2 2 3 | 6,008 | statecharts-py `main`, this crate `main`, fork d6d7dc6 (one machine) | all agree |
 | 2026-12-23 | 3 2 2 3 | 79,968 | statecharts-py 35b667d, this crate (PR #15), fork `main` (CI run 51400509078, 8 shards, 149 to 223 s each) | all agree |
+| 2026-12-25 | 2 2 2 3 `--history` | 17,448 | statecharts-py `main`, this crate (#16 branch), fork 37207e5 (one machine) | all agree |
+| 2026-12-25 | 3 1 2 2 `--history` | 33,708 | statecharts-py `main`, this crate (#16 branch), fork 37207e5 (one machine) | all agree |
+| 2026-12-25 | 3 2 2 3 `--history` | 598,040 | statecharts-py 72b56e1, this crate b443510, fork 37207e5 (CI run 51701260279, 8 shards, 1,089 to 2,266 s each) | all agree |
 
 ## Checking that the comparison can fail
 
@@ -81,3 +95,12 @@ With the same 6,008 cases, each planted bug was reported:
 | Clojure sync: states exited in reverse order (`reverse` around `in-exit-order` in `exit-states!`) | 1,524 |
 | Clojure async only: internal treated as external | 554 in each async flavor |
 | Rust: internal treated as external (`if false && e.t.internal ...`, `src/machine.rs`) | 554 |
+
+History, with the 33,708 cases of bounds 3 1 2 2 `--history`:
+
+| Planted bug | Cases that differ |
+|---|---|
+| Clojure sync: deep history recorded as shallow (`(if (= :deep type)` → `(if false` in `exit-states!`) | 46 |
+| Clojure sync: history never recorded (the `assoc-in [::sc/history-value id]` removed) | 4,880 |
+| Clojure async only: deep recorded as shallow | 46 in each async flavor |
+| Rust: deep recorded as shallow (`let deep = false;`, `src/machine.rs`) | 46 |

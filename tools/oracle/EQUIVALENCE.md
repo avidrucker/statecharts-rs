@@ -87,8 +87,8 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 | 1 1 3 1 `--raise --raise-entry-exit` | 304,425 | 304,425 | about 1 h (estimate); 417 to 643 s a shard with 8 shards in CI |
 
 | 2 1 2 3 `--guards` | 11,128 | 11,128 | about 3 min |
-| 3 1 2 2 `--guards` | 206,075 | 206,075 | about 1 h (estimate) |
-| 2 2 2 3 `--guards` | 37,020 | 296,160 | about 1.5 h (estimate) |
+| 3 1 2 2 `--guards` | 206,075 | 206,075 | about 1 h (estimate); 222 to 458 s a shard with 8 shards in CI |
+| 2 2 2 3 `--guards` | 37,020 | 296,160 | about 1.5 h (estimate); 266 to 556 s a shard with 8 shards in CI |
 
 **Smallest bounds that test history.** Deep and shallow history differ only when the history's parent has a
 grandchild, so at least 3 states. History changes anything only when the active states are not the defaults at
@@ -116,6 +116,8 @@ transitions, handling them newest first still agrees on all 20,004 cases of 2 1 
 | 2026-12-25 | 2 1 2 2 `--raise-entry-exit` | 100,692 | statecharts-py f116f6d, this crate 1bb0f9d, fork 1bd1f10 (CI run 51741138063, 8 shards) | all agree |
 | 2026-12-25 | 1 1 3 1 `--raise --raise-entry-exit` | 304,425 | statecharts-py f116f6d, this crate 1bb0f9d, fork 1bd1f10 (CI run 51741147039, 8 shards) | all agree |
 | 2026-12-25 | 2 1 2 3 `--guards` | 11,128 | statecharts-py `main`, this crate (#18 branch), fork 37207e5 (one machine) | all agree |
+| 2026-12-25 | 2 2 2 3 `--guards` | 296,160 | statecharts-py f116f6d, this crate a879515, fork 1bd1f10 (CI run 51744321780, 8 shards) | all agree |
+| 2026-12-25 | 3 1 2 2 `--guards` | 206,075 | statecharts-py f116f6d, this crate a879515, fork 1bd1f10 (CI run 51744331972, 8 shards) | all agree |
 | 2026-12-25 | 3 2 2 3 `--history` | 598,040 | statecharts-py 72b56e1, this crate b443510, fork 37207e5 (CI run 51701260279, 8 shards, 1,089 to 2,266 s each) | all agree |
 
 ## Checking that the comparison can fail

@@ -51,12 +51,14 @@ any one target, external, or internal where that differs. With `--history`, each
 also has no `<history>`, a shallow one (default: any one child) or a deep one (default: any one descendant),
 and transitions may target history states. With `--raise`, each transition's content also raises nothing, `r1`,
 `r2`, or `r1` then `r2`, and transitions may be triggered by `r1` or `r2`. Those are guarded like eventless
-ones (`N < 2`, adding 1 to N), so a chart cannot raise events forever. A run that passes proves, for that class:
+ones (`N < 2`, adding 1 to N), so a chart cannot raise events forever. With `--raise-entry-exit`, each state's
+`<onentry>` raises nothing, `r1` or `r2`, and so does its `<onexit>`, and transitions may be triggered by `r1` or
+`r2` (guarded the same way). A run that passes proves, for that class:
 
 > For every chart in the class and every sequence of LENGTH events, the engines agree on every step.
 
 Every gap below, and every element under "What is not compared", has its own issue; the list and the order to
-work them are in issue #29. It does not yet include `<raise>` in on-entry or on-exit (#17), explicit `<initial>`, guards other than the eventless counter,
+work them are in issue #29. It does not yet include explicit `<initial>`, guards other than the eventless counter,
 transitions to several states, or `done.state` events. Those are only sampled by the random class. Adding one
 to the enumerator multiplies the class's size.
 
@@ -75,6 +77,10 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 | 1 1 3 1 `--raise` | 33,825 | 33,825 | about 9 min |
 | 2 2 2 3 `--raise` | 31,164 | 249,312 | about 50 min |
 | 3 2 2 3 `--raise` | 427,975 | 3,423,800 | about 11 h |
+
+| 1 1 3 1 `--raise-entry-exit` | 5,265 | 5,265 | about 1.5 min |
+| 2 1 2 2 `--raise-entry-exit` | 100,692 | 100,692 | about 30 min |
+| 1 1 3 1 `--raise --raise-entry-exit` | 304,425 | 304,425 | about 1 h |
 
 **Smallest bounds that test history.** Deep and shallow history differ only when the history's parent has a
 grandchild, so at least 3 states. History changes anything only when the active states are not the defaults at
@@ -98,6 +104,7 @@ transitions, handling them newest first still agrees on all 20,004 cases of 2 1 
 | 2026-12-25 | 2 1 2 2 `--raise` | 20,004 | statecharts-py `main`, this crate (#17 branch), fork 37207e5 (one machine) | all agree |
 | 2026-12-25 | 1 1 3 1 `--raise` | 33,825 | statecharts-py `main`, this crate (#17 branch), fork 37207e5 (one machine) | all agree |
 | 2026-12-25 | 2 2 2 3 `--raise` | 249,312 | statecharts-py 72b56e1, this crate b9a48d2, fork 37207e5 (CI run 51712605385, 8 shards, 260 to 586 s each) | all agree |
+| 2026-12-25 | 1 1 3 1 `--raise-entry-exit` | 5,265 | statecharts-py `main`, this crate (#34 branch), fork 37207e5 (one machine) | all agree |
 | 2026-12-25 | 3 2 2 3 `--history` | 598,040 | statecharts-py 72b56e1, this crate b443510, fork 37207e5 (CI run 51701260279, 8 shards, 1,089 to 2,266 s each) | all agree |
 
 ## Checking that the comparison can fail
@@ -129,6 +136,15 @@ Raised events:
 | Clojure async only: handled newest first | 0 | 1,152 in each async flavor |
 | Rust: handled newest first (`push_front` in `Action::Raise`) | 0 | 1,152 |
 | Rust: raised events dropped | 1,792 | 5,504 |
+
+Raised on entry and exit, with the 5,265 cases of 1 1 3 1 `--raise-entry-exit` (one state; a self-transition
+exits and re-enters it, so its on-exit and on-entry both raise, and two more transitions handle `r1` and `r2`):
+
+| Planted bug | Cases that differ |
+|---|---|
+| Clojure sync: events raised in on-entry put ahead of those already queued (`enter-states!`) | 128 |
+| Clojure async only: the same | 128 in each async flavor |
+| Rust: the same (`rotate_left` after `run_blocks(&node.on_entry)`, `src/machine.rs`) | 128 |
 
 When planting a bug in Rust by hand, restore the file so that its timestamp is newer than the planted build
 (write it, or `touch` it). Restored with its old timestamp, cargo keeps the planted build: on 2026-12-25 that made

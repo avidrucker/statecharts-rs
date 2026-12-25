@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enumerate every chart in a bounded class and record how statecharts-py runs it.
 
-Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--shard I/N] [--count] > cases.json
+Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--raise-entry-exit] [--shard I/N] [--count] > cases.json
 
 The class, for the given bounds:
 
@@ -20,6 +20,8 @@ The class, for the given bounds:
 - Raised events (with --raise): each transition's content also raises nothing, r1, r2, or r1 then r2, and a
   transition may be triggered by r1 or r2. Those transitions are guarded like eventless ones (cond="N < 2",
   adding 1 to N), so a transition that raises the event that triggers it cannot loop forever.
+- Raised on entry and exit (with --raise-entry-exit): each state's <onentry> raises nothing, r1 or r2 after its
+  trace, and so does its <onexit>; transitions may be triggered by r1 or r2, guarded as above.
 - Inputs: every sequence of exactly LENGTH events from e1..eEVENTS. Shorter sequences are prefixes of these.
 
 States are named s1, s2, ... in document order, so each chart in the class appears exactly once.
@@ -45,7 +47,9 @@ EVENTS = [f"e{i}" for i in range(1, n_events + 1)]
 shard, shards = 0, 1
 with_history = "--history" in sys.argv
 with_raise = "--raise" in sys.argv
-RAISED = ["r1", "r2"] if with_raise else []
+with_entry_exit = "--raise-entry-exit" in sys.argv
+RAISED = ["r1", "r2"] if with_raise or with_entry_exit else []
+ENTRY_EXIT = [(a, b) for a in (None, "r1", "r2") for b in (None, "r1", "r2")] if with_entry_exit else [(None, None)]
 RAISES = [(), ("r1",), ("r2",), ("r1", "r2")] if with_raise else [()]
 if "--shard" in sys.argv:
     shard, shards = (int(x) for x in sys.argv[sys.argv.index("--shard") + 1].split("/"))
@@ -168,7 +172,12 @@ def trace(text):
     return f"<assign location=\"T\" expr=\"T + '{text};'\"/>"
 
 
-def render(states, hist, transitions):
+def entry_exit_choices(states):
+    """Every choice of (raised on entry, raised on exit) for each state."""
+    return itertools.product(ENTRY_EXIT, repeat=len(states))
+
+
+def render(states, hist, transitions, raises_on=None):
     tgts = targets(states, hist)
     history_of = {p: (hid, typ, d) for hid, p, typ, d in hist}
     by_source = {}
@@ -179,7 +188,9 @@ def render(states, hist, transitions):
     def element(node):
         i = index[id(node)]
         sid, kind = states[i][0], states[i][1]
-        body = [f"<onentry>{trace('+' + sid)}</onentry>", f"<onexit>{trace('-' + sid)}</onexit>"]
+        on_entry, on_exit = raises_on[i] if raises_on else (None, None)
+        body = [f"<onentry>{trace('+' + sid)}{f'<raise event=\"{on_entry}\"/>' if on_entry else ''}</onentry>",
+                f"<onexit>{trace('-' + sid)}{f'<raise event=\"{on_exit}\"/>' if on_exit else ''}</onexit>"]
         if i in history_of:
             hid, typ, d = history_of[i]
             body.append(f'<history id="{hid}" type="{typ}"><transition target="{states[d][0]}">'
@@ -216,14 +227,15 @@ def charts():
     for kids in structures():
         states = numbered(kids)
         for hist in histories(states):
-            for transitions in transition_lists(options(states, hist)):
-                yield render(states, hist, transitions)
+            for raises_on in entry_exit_choices(states):
+                for transitions in transition_lists(options(states, hist)):
+                    yield render(states, hist, transitions, raises_on)
 
 
 def main():
     sequences = [list(s) for s in itertools.product(EVENTS, repeat=length)]
     if "--count" in sys.argv:
-        n = sum(count_lists(options(states, hist))
+        n = sum(count_lists(options(states, hist)) * len(ENTRY_EXIT) ** len(states)
                 for states in map(numbered, structures()) for hist in histories(states))
         print(f"{n} charts, {n * len(sequences)} cases ({len(sequences)} event sequences each)")
         return

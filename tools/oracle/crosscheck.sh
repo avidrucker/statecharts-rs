@@ -2,10 +2,11 @@
 # Compare all three engines on random charts, or on every chart in a bounded class.
 #
 # Usage: tools/oracle/crosscheck.sh PATH_TO_STATECHARTS_PY PATH_TO_CLOJURE_CHECKOUT COUNT SEED [--order-sensitive]
-#        tools/oracle/crosscheck.sh PATH_TO_STATECHARTS_PY PATH_TO_CLOJURE_CHECKOUT --exhaustive STATES EVENTS TRANSITIONS LENGTH [I/N]
+#        tools/oracle/crosscheck.sh PATH_TO_STATECHARTS_PY PATH_TO_CLOJURE_CHECKOUT --exhaustive STATES EVENTS TRANSITIONS LENGTH [I/N] [--history]
 #
 # 1. statecharts-py makes COUNT random charts (or every chart in the class, see
-#    tools/enumerate_differential.py; I/N runs shard I of N) and records how it runs them.
+#    tools/enumerate_differential.py; I/N runs shard I of N; --history adds history states) and records how
+#    it runs them.
 # 2. This crate replays them (tests/differential.rs).
 # 3. The Clojure engine replays them, sync, and compares its async engine with its sync one.
 # Exits non-zero if any engine differs. Same COUNT and SEED, same charts.
@@ -19,10 +20,16 @@ mkdir -p "$work"
 echo "work directory: $work"
 python=${PYTHON:-python3}
 if [ "$1" = --exhaustive ]; then
-  bounds=("$2" "$3" "$4" "$5"); shard=()
-  [ $# -ge 6 ] && shard=(--shard "$6")
+  bounds=("$2" "$3" "$4" "$5"); shift 5; flags=()
+  for a in "$@"; do
+    case "$a" in
+      */*) flags+=(--shard "$a") ;;
+      --history) bounds+=(--history) ;;
+      *) echo "unknown argument: $a" >&2; exit 2 ;;
+    esac
+  done
   "$python" "$crate/tools/enumerate_differential.py" "$py" "${bounds[@]}" --count
-  "$python" "$crate/tools/enumerate_differential.py" "$py" "${bounds[@]}" "${shard[@]}" > "$work/cases.json"
+  "$python" "$crate/tools/enumerate_differential.py" "$py" "${bounds[@]}" "${flags[@]}" > "$work/cases.json"
   count=999999999
 else
   count=$1; seed=$2; shift 2

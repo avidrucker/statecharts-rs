@@ -49,12 +49,14 @@ length LENGTH. The class: trees of up to STATES states (state, parallel, final);
 TRANSITIONS transitions, each with any source that is not final, an event or none (eventless), no target or
 any one target, external, or internal where that differs. With `--history`, each compound or parallel state
 also has no `<history>`, a shallow one (default: any one child) or a deep one (default: any one descendant),
-and transitions may target history states. A run that passes proves, for that class:
+and transitions may target history states. With `--raise`, each transition's content also raises nothing, `r1`,
+`r2`, or `r1` then `r2`, and transitions may be triggered by `r1` or `r2`. Those are guarded like eventless
+ones (`N < 2`, adding 1 to N), so a chart cannot raise events forever. A run that passes proves, for that class:
 
 > For every chart in the class and every sequence of LENGTH events, the engines agree on every step.
 
 Every gap below, and every element under "What is not compared", has its own issue; the list and the order to
-work them are in issue #29. It does not yet include explicit `<initial>`, `<raise>`, guards other than the eventless counter,
+work them are in issue #29. It does not yet include `<raise>` in on-entry or on-exit (#17), explicit `<initial>`, guards other than the eventless counter,
 transitions to several states, or `done.state` events. Those are only sampled by the random class. Adding one
 to the enumerator multiplies the class's size.
 
@@ -69,11 +71,21 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 | 3 1 2 2 `--history` | 33,708 | 33,708 | about 16 min |
 | 3 2 2 3 `--history` | 74,755 | 598,040 | about 2 h; 18 to 38 min a shard with 8 shards in CI |
 
+| 2 1 2 2 `--raise` | 20,004 | 20,004 | about 6 min |
+| 1 1 3 1 `--raise` | 33,825 | 33,825 | about 9 min |
+| 2 2 2 3 `--raise` | 31,164 | 249,312 | about 50 min |
+| 3 2 2 3 `--raise` | 427,975 | 3,423,800 | about 11 h |
+
 **Smallest bounds that test history.** Deep and shallow history differ only when the history's parent has a
 grandchild, so at least 3 states. History changes anything only when the active states are not the defaults at
 the time it records, so at least 2 transitions (one to move away from the defaults, one to leave and re-enter).
 With 2 states, Rust with deep history treated as shallow still agrees on all 17,448 cases, so a 2-state run
 proves nothing about deep history.
+
+**Smallest bounds that test the order of raised events.** Two raised events are handled in the order they were
+raised only if both have a transition, and something raised them both: at least 3 transitions. With 2
+transitions, handling them newest first still agrees on all 20,004 cases of 2 1 2 2 `--raise`; with 3
+(1 1 3 1 `--raise`), 1,152 cases differ.
 
 ## Results
 
@@ -83,6 +95,8 @@ proves nothing about deep history.
 | 2026-12-23 | 3 2 2 3 | 79,968 | statecharts-py 35b667d, this crate (PR #15), fork `main` (CI run 51400509078, 8 shards, 149 to 223 s each) | all agree |
 | 2026-12-25 | 2 2 2 3 `--history` | 17,448 | statecharts-py `main`, this crate (#16 branch), fork 37207e5 (one machine) | all agree |
 | 2026-12-25 | 3 1 2 2 `--history` | 33,708 | statecharts-py `main`, this crate (#16 branch), fork 37207e5 (one machine) | all agree |
+| 2026-12-25 | 2 1 2 2 `--raise` | 20,004 | statecharts-py `main`, this crate (#17 branch), fork 37207e5 (one machine) | all agree |
+| 2026-12-25 | 1 1 3 1 `--raise` | 33,825 | statecharts-py `main`, this crate (#17 branch), fork 37207e5 (one machine) | all agree |
 | 2026-12-25 | 3 2 2 3 `--history` | 598,040 | statecharts-py 72b56e1, this crate b443510, fork 37207e5 (CI run 51701260279, 8 shards, 1,089 to 2,266 s each) | all agree |
 
 ## Checking that the comparison can fail
@@ -104,3 +118,17 @@ History, with the 33,708 cases of bounds 3 1 2 2 `--history`:
 | Clojure sync: history never recorded (the `assoc-in [::sc/history-value id]` removed) | 4,880 |
 | Clojure async only: deep recorded as shallow | 46 in each async flavor |
 | Rust: deep recorded as shallow (`let deep = false;`, `src/machine.rs`) | 46 |
+
+Raised events:
+
+| Planted bug | 2 1 2 2 `--raise` (20,004) | 1 1 3 1 `--raise` (33,825) |
+|---|---|---|
+| Clojure sync: raised events handled newest first (`:raise` puts the event at the front of the queue) | 0 | 1,152 |
+| Clojure sync: raised events dropped (`:raise` does nothing) | 1,792 | 5,504 |
+| Clojure async only: handled newest first | 0 | 1,152 in each async flavor |
+| Rust: handled newest first (`push_front` in `Action::Raise`) | 0 | 1,152 |
+| Rust: raised events dropped | 1,792 | 5,504 |
+
+When planting a bug in Rust by hand, restore the file so that its timestamp is newer than the planted build
+(write it, or `touch` it). Restored with its old timestamp, cargo keeps the planted build: on 2026-12-25 that made
+the unchanged code appear to differ on 5,504 cases.

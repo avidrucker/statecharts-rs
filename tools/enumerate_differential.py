@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enumerate every chart in a bounded class and record how statecharts-py runs it.
 
-Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--raise-entry-exit] [--shard I/N] [--count] > cases.json
+Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--raise-entry-exit] [--guards] [--shard I/N] [--count] > cases.json
 
 The class, for the given bounds:
 
@@ -22,6 +22,10 @@ The class, for the given bounds:
   adding 1 to N), so a transition that raises the event that triggers it cannot loop forever.
 - Raised on entry and exit (with --raise-entry-exit): each state's <onentry> raises nothing, r1 or r2 after its
   trace, and so does its <onexit>; transitions may be triggered by r1 or r2, guarded as above.
+- Guards (with --guards): each transition triggered by e1..eEVENTS has no guard, In('s') for any state s, or
+  X % 2 == 0 or X % 2 == 1; and each transition's content may also write X = (X + 1) % 97 (which flips its
+  parity). X starts at 3. Transitions triggered otherwise keep their counter guard (the oracle translates one
+  condition per transition).
 - Inputs: every sequence of exactly LENGTH events from e1..eEVENTS. Shorter sequences are prefixes of these.
 
 States are named s1, s2, ... in document order, so each chart in the class appears exactly once.
@@ -49,6 +53,8 @@ with_history = "--history" in sys.argv
 with_raise = "--raise" in sys.argv
 with_entry_exit = "--raise-entry-exit" in sys.argv
 RAISED = ["r1", "r2"] if with_raise or with_entry_exit else []
+with_guards = "--guards" in sys.argv
+WRITES = [None, "(X + 1) % 97"] if with_guards else [None]
 ENTRY_EXIT = [(a, b) for a in (None, "r1", "r2") for b in (None, "r1", "r2")] if with_entry_exit else [(None, None)]
 RAISES = [(), ("r1",), ("r2",), ("r1", "r2")] if with_raise else [()]
 if "--shard" in sys.argv:
@@ -139,9 +145,13 @@ def options(states, hist):
                 tp = tgts[ti][1] if ti is not None else None
                 if tp is not None and len(tp) > len(sp) and tp[: len(sp)] == sp:
                     types.append("internal")
+                guards = [None] if trigger is None or trigger in RAISED or not with_guards else (
+                    [None, *[f"In('{sid}')" for sid, _, _, _ in states], "X % 2 == 0", "X % 2 == 1"])
                 for typ in types:
                     for raises in RAISES:
-                        opts.append((si, trigger, ti, typ, raises))
+                        for guard in guards:
+                            for write in WRITES:
+                                opts.append((si, trigger, ti, typ, raises, guard, write))
     return opts
 
 
@@ -196,9 +206,13 @@ def render(states, hist, transitions, raises_on=None):
             body.append(f'<history id="{hid}" type="{typ}"><transition target="{states[d][0]}">'
                         f"{trace(hid + '.default')}</transition></history>")
         body += [element(c) for c in node[1]]
-        for k, (_, trigger, ti, typ, raises) in enumerate(by_source.get(i, [])):
+        for k, (_, trigger, ti, typ, raises, guard, write) in enumerate(by_source.get(i, [])):
             attrs, content = [], [trace(f"{sid}.t{k}")]
+            if write:
+                content.append(f'<assign location="X" expr="{write}"/>')
             content += [f'<raise event="{r}"/>' for r in raises]
+            if guard:
+                attrs.append(f'cond="{guard}"')
             if trigger in RAISED:
                 attrs.append(f'event="{trigger}" cond="N &lt; 2"')
                 content.append('<assign location="N" expr="N + 1"/>')
@@ -217,7 +231,9 @@ def render(states, hist, transitions, raises_on=None):
     roots = [node for (_, _, path, node) in states if len(path) == 1]
     return (
         '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript">'
-        '<datamodel><data id="T" expr="\'\'"/><data id="N" expr="0"/></datamodel>'
+        '<datamodel><data id="T" expr="\'\'"/><data id="N" expr="0"/>'
+        + ('<data id="X" expr="3"/>' if with_guards else "")
+        + "</datamodel>"
         + "".join(element(r) for r in roots)
         + "</scxml>"
     )

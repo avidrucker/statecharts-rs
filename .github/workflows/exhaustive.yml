@@ -32,6 +32,10 @@ on:
         description: Add raised events (r1, r2) to on-entry and on-exit
         type: boolean
         default: false
+      guards:
+        description: Add guards (In(), X % 2) and writes to X
+        type: boolean
+        default: false
       py_ref:
         description: avidrucker/statecharts-py branch, tag or commit
         default: main
@@ -47,7 +51,7 @@ permissions:
 
 env:
   BOUNDS: ${{ inputs.states }} ${{ inputs.events }} ${{ inputs.transitions }} ${{ inputs.length }}
-  FEATURES: ${{ inputs.history && '--history' || '' }} ${{ inputs.raise && '--raise' || '' }} ${{ inputs.raise_entry_exit && '--raise-entry-exit' || '' }}
+  FEATURES: ${{ inputs.history && '--history' || '' }} ${{ inputs.raise && '--raise' || '' }} ${{ inputs.raise_entry_exit && '--raise-entry-exit' || '' }} ${{ inputs.guards && '--guards' || '' }}
 
 jobs:
   shard:

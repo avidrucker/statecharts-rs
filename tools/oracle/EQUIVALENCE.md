@@ -97,6 +97,7 @@ transitions, handling them newest first still agrees on all 20,004 cases of 2 1 
 | 2026-12-25 | 3 1 2 2 `--history` | 33,708 | statecharts-py `main`, this crate (#16 branch), fork 37207e5 (one machine) | all agree |
 | 2026-12-25 | 2 1 2 2 `--raise` | 20,004 | statecharts-py `main`, this crate (#17 branch), fork 37207e5 (one machine) | all agree |
 | 2026-12-25 | 1 1 3 1 `--raise` | 33,825 | statecharts-py `main`, this crate (#17 branch), fork 37207e5 (one machine) | all agree |
+| 2026-12-25 | 2 2 2 3 `--raise` | 249,312 | statecharts-py 72b56e1, this crate b9a48d2, fork 37207e5 (CI run 51712605385, 8 shards, 260 to 586 s each) | all agree |
 | 2026-12-25 | 3 2 2 3 `--history` | 598,040 | statecharts-py 72b56e1, this crate b443510, fork 37207e5 (CI run 51701260279, 8 shards, 1,089 to 2,266 s each) | all agree |
 
 ## Checking that the comparison can fail

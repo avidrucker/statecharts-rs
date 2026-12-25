@@ -114,9 +114,10 @@ jobs:
       - name: State the result
         run: |
           set -- $BOUNDS
+          features=$(echo $FEATURES)
           size=$(python3 tools/enumerate_differential.py _py $BOUNDS $FEATURES --count)
           py=$(git -C _py rev-parse --short HEAD)
           clj=$(git -C _clj rev-parse --short HEAD)
-          msg="All 8 shards passed. For every chart with at most $1 states, $2 events and $3 transitions, features: ${FEATURES:-none} (the class in tools/enumerate_differential.py), and every sequence of $4 events: statecharts-py $py, this crate ${GITHUB_SHA::7} and ${{ inputs.clj_repo }} $clj (sync and async) agree on every step. $size."
+          msg="All 8 shards passed. For every chart with at most $1 states, $2 events and $3 transitions, features: ${features:-none} (the class in tools/enumerate_differential.py), and every sequence of $4 events: statecharts-py $py, this crate ${GITHUB_SHA::7} and ${{ inputs.clj_repo }} $clj (sync and async) agree on every step. $size."
           echo "$msg"
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"

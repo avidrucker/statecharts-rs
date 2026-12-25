@@ -1,22 +1,33 @@
 #!/usr/bin/env bash
-# Compare all three engines on random charts.
+# Compare all three engines on random charts, or on every chart in a bounded class.
 #
 # Usage: tools/oracle/crosscheck.sh PATH_TO_STATECHARTS_PY PATH_TO_CLOJURE_CHECKOUT COUNT SEED [--order-sensitive]
+#        tools/oracle/crosscheck.sh PATH_TO_STATECHARTS_PY PATH_TO_CLOJURE_CHECKOUT --exhaustive STATES EVENTS TRANSITIONS LENGTH [I/N]
 #
-# 1. statecharts-py makes COUNT random charts and records how it runs them.
+# 1. statecharts-py makes COUNT random charts (or every chart in the class, see
+#    tools/enumerate_differential.py; I/N runs shard I of N) and records how it runs them.
 # 2. This crate replays them (tests/differential.rs).
 # 3. The Clojure engine replays them, sync, and compares its async engine with its sync one.
 # Exits non-zero if any engine differs. Same COUNT and SEED, same charts.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 crate=$(cd "$here/../.." && pwd)
-py=$(cd "$1" && pwd); clj=$(cd "$2" && pwd); count=$3; seed=$4; shift 4
+py=$(cd "$1" && pwd); clj=$(cd "$2" && pwd); shift 2
 
 work=${WORK:-$(mktemp -d)}
 mkdir -p "$work"
 echo "work directory: $work"
 python=${PYTHON:-python3}
-"$python" "$crate/tools/generate_differential.py" "$py" "$count" "$seed" "$@" > "$work/cases.json"
+if [ "$1" = --exhaustive ]; then
+  bounds=("$2" "$3" "$4" "$5"); shard=()
+  [ $# -ge 6 ] && shard=(--shard "$6")
+  "$python" "$crate/tools/enumerate_differential.py" "$py" "${bounds[@]}" --count
+  "$python" "$crate/tools/enumerate_differential.py" "$py" "${bounds[@]}" "${shard[@]}" > "$work/cases.json"
+  count=999999999
+else
+  count=$1; seed=$2; shift 2
+  "$python" "$crate/tools/generate_differential.py" "$py" "$count" "$seed" "$@" > "$work/cases.json"
+fi
 "$python" "$here/conv.py" "$work/cases.json" "$work/trees.json" "$count"
 
 status=0

@@ -53,12 +53,16 @@ and transitions may target history states. With `--raise`, each transition's con
 `r2`, or `r1` then `r2`, and transitions may be triggered by `r1` or `r2`. Those are guarded like eventless
 ones (`N < 2`, adding 1 to N), so a chart cannot raise events forever. With `--raise-entry-exit`, each state's
 `<onentry>` raises nothing, `r1` or `r2`, and so does its `<onexit>`, and transitions may be triggered by `r1` or
-`r2` (guarded the same way). A run that passes proves, for that class:
+`r2` (guarded the same way). With `--guards`, each transition on an external event has no guard, `In('s')` for any
+state, `X % 2 == 0` or `X % 2 == 1`, and each transition's content may also write `X = (X + 1) % 97`; X starts
+at 3. (Transitions that are eventless or triggered by a raised event keep their counter guard: the oracle
+translates one condition per transition.) A run that passes proves, for that class:
 
 > For every chart in the class and every sequence of LENGTH events, the engines agree on every step.
 
 Every gap below, and every element under "What is not compared", has its own issue; the list and the order to
-work them are in issue #29. It does not yet include explicit `<initial>`, guards other than the eventless counter,
+work them are in issue #29. It does not yet include explicit `<initial>`, guards that combine conditions or that test anything other
+than `In()`, the parity of X and the counter,
 transitions to several states, or `done.state` events. Those are only sampled by the random class. Adding one
 to the enumerator multiplies the class's size.
 
@@ -81,6 +85,10 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 | 1 1 3 1 `--raise-entry-exit` | 5,265 | 5,265 | about 1.5 min |
 | 2 1 2 2 `--raise-entry-exit` | 100,692 | 100,692 | about 30 min (estimate); 137 to 254 s a shard with 8 shards in CI |
 | 1 1 3 1 `--raise --raise-entry-exit` | 304,425 | 304,425 | about 1 h (estimate); 417 to 643 s a shard with 8 shards in CI |
+
+| 2 1 2 3 `--guards` | 11,128 | 11,128 | about 3 min |
+| 3 1 2 2 `--guards` | 206,075 | 206,075 | about 1 h (estimate); 222 to 458 s a shard with 8 shards in CI |
+| 2 2 2 3 `--guards` | 37,020 | 296,160 | about 1.5 h (estimate); 266 to 556 s a shard with 8 shards in CI |
 
 **Smallest bounds that test history.** Deep and shallow history differ only when the history's parent has a
 grandchild, so at least 3 states. History changes anything only when the active states are not the defaults at
@@ -107,6 +115,9 @@ transitions, handling them newest first still agrees on all 20,004 cases of 2 1 
 | 2026-12-25 | 1 1 3 1 `--raise-entry-exit` | 5,265 | statecharts-py `main`, this crate (#34 branch), fork 37207e5 (one machine) | all agree |
 | 2026-12-25 | 2 1 2 2 `--raise-entry-exit` | 100,692 | statecharts-py f116f6d, this crate 1bb0f9d, fork 1bd1f10 (CI run 51741138063, 8 shards) | all agree |
 | 2026-12-25 | 1 1 3 1 `--raise --raise-entry-exit` | 304,425 | statecharts-py f116f6d, this crate 1bb0f9d, fork 1bd1f10 (CI run 51741147039, 8 shards) | all agree |
+| 2026-12-25 | 2 1 2 3 `--guards` | 11,128 | statecharts-py `main`, this crate (#18 branch), fork 37207e5 (one machine) | all agree |
+| 2026-12-25 | 2 2 2 3 `--guards` | 296,160 | statecharts-py f116f6d, this crate a879515, fork 1bd1f10 (CI run 51744321780, 8 shards) | all agree |
+| 2026-12-25 | 3 1 2 2 `--guards` | 206,075 | statecharts-py f116f6d, this crate a879515, fork 1bd1f10 (CI run 51744331972, 8 shards) | all agree |
 | 2026-12-25 | 3 2 2 3 `--history` | 598,040 | statecharts-py 72b56e1, this crate b443510, fork 37207e5 (CI run 51701260279, 8 shards, 1,089 to 2,266 s each) | all agree |
 
 ## Checking that the comparison can fail
@@ -147,6 +158,18 @@ exits and re-enters it, so its on-exit and on-entry both raise, and two more tra
 | Clojure sync: events raised in on-entry put ahead of those already queued (`enter-states!`) | 128 |
 | Clojure async only: the same | 128 in each async flavor |
 | Rust: the same (`rotate_left` after `run_blocks(&node.on_entry)`, `src/machine.rs`) | 128 |
+
+Guards, with the 11,128 cases of 2 1 2 3 `--guards`:
+
+| Planted bug | Cases that differ |
+|---|---|
+| Clojure sync: guards on event transitions ignored (`condition-match` → `true` in `select-transitions!`) | 3,443 |
+| Clojure sync: a false guard blocks later transitions (only the first transition matching the event is considered, then dropped if its guard fails) | 1,464 |
+| Clojure async only: guards ignored | 3,443 in each async flavor |
+| Rust: guards ignored (`select`, `src/machine.rs`) | 3,443 |
+| Rust: a false guard blocks later transitions | 1,464 |
+
+Without `--guards`, the blocking bug in Rust still agrees on all 6,008 cases of 2 2 2 3: only guards show it.
 
 When planting a bug in Rust by hand, restore the file so that its timestamp is newer than the planted build
 (write it, or `touch` it). Restored with its old timestamp, cargo keeps the planted build: on 2026-12-25 that made

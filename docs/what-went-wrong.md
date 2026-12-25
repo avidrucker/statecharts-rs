@@ -52,6 +52,18 @@ To add one, copy the template at the end and give it the next number.
 - **Fix:** `EQUIVALENCE.md` gives the measured times.
 - **Prevention:** rule 3 below.
 
+## WWG-5: A commit went out without the doc changes it claimed (2026-12-25)
+
+- **What happened:** for #18 (PR #36), a Python script edited `tools/oracle/EQUIVALENCE.md` by replacing
+  anchor sentences. One anchor was stale (the sentence had changed in #35), so the script stopped on its
+  assertion before writing the file. The shell command went on to `git add`, `git commit`, `git push` and
+  opening the PR, because the edit and the commit were not chained so that the failure stopped them.
+- **Effect:** the first commit of PR #36 and its description said `EQUIVALENCE.md` described `--guards`, its
+  sizes and prove arms, but the file was unchanged. The CI runs were not affected, because they do not read it.
+- **How it was caught:** the traceback in the output, just above the PR link.
+- **Fix:** the doc changes were applied with the right anchor in the next commit (34a0d8e).
+- **Prevention:** rule 4 below.
+
 ## Rules these entries suggest
 
 1. **A prove arm counts only if its bug is in the code that ran.** Check that the replacement happened (the
@@ -61,6 +73,8 @@ To add one, copy the template at the end and give it the next number.
    Restore by writing the file, or `touch` it, never by moving a backup back. (WWG-2)
 3. **Measure before stating, or label it.** A claim about behavior, or an estimate of time or size, is either
    measured first or labelled as an estimate or a hypothesis until it is. (WWG-3, WWG-4)
+4. **A step that fails stops the steps that depend on it.** Run edits, commits and pushes with `set -e`, or
+   join them with `&&`, and check `git diff --stat` before committing. (WWG-5)
 
 ## Template
 

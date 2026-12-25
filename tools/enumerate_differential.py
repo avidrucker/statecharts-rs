@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enumerate every chart in a bounded class and record how statecharts-py runs it.
 
-Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--shard I/N] [--count] > cases.json
+Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--shard I/N] [--count] > cases.json
 
 The class, for the given bounds:
 
@@ -17,6 +17,9 @@ The class, for the given bounds:
   transition targets any one of its children, or a deep one whose default targets any one of its descendants.
   History states are named h1, h2, ... in document order of their parents, and are also possible transition
   targets. A history's default transition writes `h.default` to the trace.
+- Raised events (with --raise): each transition's content also raises nothing, r1, r2, or r1 then r2, and a
+  transition may be triggered by r1 or r2. Those transitions are guarded like eventless ones (cond="N < 2",
+  adding 1 to N), so a transition that raises the event that triggers it cannot loop forever.
 - Inputs: every sequence of exactly LENGTH events from e1..eEVENTS. Shorter sequences are prefixes of these.
 
 States are named s1, s2, ... in document order, so each chart in the class appears exactly once.
@@ -41,6 +44,9 @@ max_states, n_events, max_transitions, length = (int(a) for a in sys.argv[2:6])
 EVENTS = [f"e{i}" for i in range(1, n_events + 1)]
 shard, shards = 0, 1
 with_history = "--history" in sys.argv
+with_raise = "--raise" in sys.argv
+RAISED = ["r1", "r2"] if with_raise else []
+RAISES = [(), ("r1",), ("r2",), ("r1", "r2")] if with_raise else [()]
 if "--shard" in sys.argv:
     shard, shards = (int(x) for x in sys.argv[sys.argv.index("--shard") + 1].split("/"))
     assert 0 <= shard < shards, "--shard I/N needs 0 <= I < N"
@@ -123,12 +129,15 @@ def options(states, hist):
     for si, (_, kind, sp, _) in enumerate(states):
         if kind == "final":
             continue
-        for trigger in [*EVENTS, None]:
+        for trigger in [*EVENTS, None, *RAISED]:
             for ti in [None, *range(len(tgts))]:
-                opts.append((si, trigger, ti, "external"))
+                types = ["external"]
                 tp = tgts[ti][1] if ti is not None else None
                 if tp is not None and len(tp) > len(sp) and tp[: len(sp)] == sp:
-                    opts.append((si, trigger, ti, "internal"))
+                    types.append("internal")
+                for typ in types:
+                    for raises in RAISES:
+                        opts.append((si, trigger, ti, typ, raises))
     return opts
 
 
@@ -176,9 +185,13 @@ def render(states, hist, transitions):
             body.append(f'<history id="{hid}" type="{typ}"><transition target="{states[d][0]}">'
                         f"{trace(hid + '.default')}</transition></history>")
         body += [element(c) for c in node[1]]
-        for k, (_, trigger, ti, typ) in enumerate(by_source.get(i, [])):
+        for k, (_, trigger, ti, typ, raises) in enumerate(by_source.get(i, [])):
             attrs, content = [], [trace(f"{sid}.t{k}")]
-            if trigger is None:
+            content += [f'<raise event="{r}"/>' for r in raises]
+            if trigger in RAISED:
+                attrs.append(f'event="{trigger}" cond="N &lt; 2"')
+                content.append('<assign location="N" expr="N + 1"/>')
+            elif trigger is None:
                 attrs.append('cond="N &lt; 2"')
                 content.append('<assign location="N" expr="N + 1"/>')
             else:

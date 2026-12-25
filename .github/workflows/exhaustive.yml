@@ -24,6 +24,10 @@ on:
         description: Add history states (shallow and deep) to the class
         type: boolean
         default: false
+      raise:
+        description: Add raised events (r1, r2) to transitions
+        type: boolean
+        default: false
       py_ref:
         description: avidrucker/statecharts-py branch, tag or commit
         default: main
@@ -39,7 +43,7 @@ permissions:
 
 env:
   BOUNDS: ${{ inputs.states }} ${{ inputs.events }} ${{ inputs.transitions }} ${{ inputs.length }}
-  FEATURES: ${{ inputs.history && '--history' || '' }}
+  FEATURES: ${{ inputs.history && '--history' || '' }} ${{ inputs.raise && '--raise' || '' }}
 
 jobs:
   shard:
@@ -110,9 +114,10 @@ jobs:
       - name: State the result
         run: |
           set -- $BOUNDS
+          features=$(echo $FEATURES)
           size=$(python3 tools/enumerate_differential.py _py $BOUNDS $FEATURES --count)
           py=$(git -C _py rev-parse --short HEAD)
           clj=$(git -C _clj rev-parse --short HEAD)
-          msg="All 8 shards passed. For every chart with at most $1 states, $2 events and $3 transitions${FEATURES:+, with history states} (the class in tools/enumerate_differential.py), and every sequence of $4 events: statecharts-py $py, this crate ${GITHUB_SHA::7} and ${{ inputs.clj_repo }} $clj (sync and async) agree on every step. $size."
+          msg="All 8 shards passed. For every chart with at most $1 states, $2 events and $3 transitions, features: ${features:-none} (the class in tools/enumerate_differential.py), and every sequence of $4 events: statecharts-py $py, this crate ${GITHUB_SHA::7} and ${{ inputs.clj_repo }} $clj (sync and async) agree on every step. $size."
           echo "$msg"
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"

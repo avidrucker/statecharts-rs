@@ -36,6 +36,10 @@ on:
         description: Add guards (In(), X % 2) and writes to X
         type: boolean
         default: false
+      initial:
+        description: Add explicit initial states (attribute and <initial> element)
+        type: boolean
+        default: false
       py_ref:
         description: avidrucker/statecharts-py branch, tag or commit
         default: main
@@ -51,7 +55,7 @@ permissions:
 
 env:
   BOUNDS: ${{ inputs.states }} ${{ inputs.events }} ${{ inputs.transitions }} ${{ inputs.length }}
-  FEATURES: ${{ inputs.history && '--history' || '' }} ${{ inputs.raise && '--raise' || '' }} ${{ inputs.raise_entry_exit && '--raise-entry-exit' || '' }} ${{ inputs.guards && '--guards' || '' }}
+  FEATURES: ${{ inputs.history && '--history' || '' }} ${{ inputs.raise && '--raise' || '' }} ${{ inputs.raise_entry_exit && '--raise-entry-exit' || '' }} ${{ inputs.guards && '--guards' || '' }} ${{ inputs.initial && '--initial' || '' }}
 
 jobs:
   shard:

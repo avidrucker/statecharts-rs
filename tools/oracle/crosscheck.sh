@@ -2,7 +2,7 @@
 # Compare all three engines on random charts, or on every chart in a bounded class.
 #
 # Usage: tools/oracle/crosscheck.sh PATH_TO_STATECHARTS_PY PATH_TO_CLOJURE_CHECKOUT COUNT SEED [--order-sensitive]
-#        tools/oracle/crosscheck.sh PATH_TO_STATECHARTS_PY PATH_TO_CLOJURE_CHECKOUT --exhaustive STATES EVENTS TRANSITIONS LENGTH [I/N] [--history] [--raise] [--raise-entry-exit] [--guards]
+#        tools/oracle/crosscheck.sh PATH_TO_STATECHARTS_PY PATH_TO_CLOJURE_CHECKOUT --exhaustive STATES EVENTS TRANSITIONS LENGTH [I/N] [--history] [--raise] [--raise-entry-exit] [--guards] [--initial]
 #
 # 1. statecharts-py makes COUNT random charts (or every chart in the class, see
 #    tools/enumerate_differential.py; I/N runs shard I of N; --history adds history states) and records how
@@ -28,6 +28,7 @@ if [ "$1" = --exhaustive ]; then
       --raise) bounds+=(--raise) ;;
       --raise-entry-exit) bounds+=(--raise-entry-exit) ;;
       --guards) bounds+=(--guards) ;;
+      --initial) bounds+=(--initial) ;;
       *) echo "unknown argument: $a" >&2; exit 2 ;;
     esac
   done

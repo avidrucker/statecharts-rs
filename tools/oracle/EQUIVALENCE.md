@@ -191,6 +191,11 @@ Initial states, with the 4,329 cases of 3 1 1 2 `--initial`:
 | Rust: the `initial` attribute ignored on `<state>` only (`src/scxml.rs`) | 188 |
 | Rust: the `<initial>` transition's content never run (`src/machine.rs`) | 1,178 |
 
+The oracle itself had this bug: `cljs/oracle/chart.cljs` dropped the `initial` attribute. With the old
+`chart.cljs` (main before #38), 1,508 of the 4,329 cases differ, and every one of them has an `initial`
+attribute; the 2,821 without one agree. With the fix, none differ. Smallest: `<scxml initial="s2">` over
+`<state id="s1"/>` and `<final id="s2"/>`: the ports start in s2 and end; the old oracle started in s1.
+
 When planting a bug in Rust by hand, restore the file so that its timestamp is newer than the planted build
 (write it, or `touch` it). Restored with its old timestamp, cargo keeps the planted build: on 2026-12-25 that made
 the unchanged code appear to differ on 5,504 cases.

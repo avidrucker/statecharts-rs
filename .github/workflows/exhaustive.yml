@@ -28,6 +28,10 @@ on:
         description: Add raised events (r1, r2) to transitions
         type: boolean
         default: false
+      raise_entry_exit:
+        description: Add raised events (r1, r2) to on-entry and on-exit
+        type: boolean
+        default: false
       py_ref:
         description: avidrucker/statecharts-py branch, tag or commit
         default: main
@@ -43,7 +47,7 @@ permissions:
 
 env:
   BOUNDS: ${{ inputs.states }} ${{ inputs.events }} ${{ inputs.transitions }} ${{ inputs.length }}
-  FEATURES: ${{ inputs.history && '--history' || '' }} ${{ inputs.raise && '--raise' || '' }}
+  FEATURES: ${{ inputs.history && '--history' || '' }} ${{ inputs.raise && '--raise' || '' }} ${{ inputs.raise_entry_exit && '--raise-entry-exit' || '' }}
 
 jobs:
   shard:

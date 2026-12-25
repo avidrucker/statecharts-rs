@@ -67,7 +67,7 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 | 3 2 3 3 | 210,768 | 1,686,144 | about 8 h |
 | 2 2 2 3 `--history` | 2,181 | 17,448 | about 7 min |
 | 3 1 2 2 `--history` | 33,708 | 33,708 | about 16 min |
-| 3 2 2 3 `--history` | 74,755 | 598,040 | about 2 h; about 15 min a shard with 8 shards |
+| 3 2 2 3 `--history` | 74,755 | 598,040 | about 2 h; 18 to 38 min a shard with 8 shards in CI |
 
 **Smallest bounds that test history.** Deep and shallow history differ only when the history's parent has a
 grandchild, so at least 3 states. History changes anything only when the active states are not the defaults at
@@ -83,6 +83,7 @@ proves nothing about deep history.
 | 2026-12-23 | 3 2 2 3 | 79,968 | statecharts-py 35b667d, this crate (PR #15), fork `main` (CI run 51400509078, 8 shards, 149 to 223 s each) | all agree |
 | 2026-12-25 | 2 2 2 3 `--history` | 17,448 | statecharts-py `main`, this crate (#16 branch), fork 37207e5 (one machine) | all agree |
 | 2026-12-25 | 3 1 2 2 `--history` | 33,708 | statecharts-py `main`, this crate (#16 branch), fork 37207e5 (one machine) | all agree |
+| 2026-12-25 | 3 2 2 3 `--history` | 598,040 | statecharts-py 72b56e1, this crate b443510, fork 37207e5 (CI run 51701260279, 8 shards, 1,089 to 2,266 s each) | all agree |
 
 ## Checking that the comparison can fail
 

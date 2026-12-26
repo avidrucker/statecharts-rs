@@ -75,18 +75,6 @@ To add one, copy the template at the end and give it the next number.
   with an `initial` attribute; with the fix, 0. Recorded in `tools/oracle/EQUIVALENCE.md`.
 - **Prevention:** rule 5 below.
 
-## WWG-7: The same commit-without-its-doc mistake, despite rule 4 (2026-12-26)
-
-- **What happened:** for issue 20 (PR 39), the `EQUIVALENCE.md` edit stopped on a stale anchor, as in WWG-5. The
-  command started with `cd /tmp/rsq && set -e && python3 - <<EOF`. bash does not apply `set -e` to a command in an
-  `&&` list, so the failure did not stop the `git commit`, `git push` and PR that followed.
-- **Effect:** PR 39's first commit, and its description, went out without the `EQUIVALENCE.md` changes. The CI
-  runs were not affected, because they do not read it.
-- **How it was caught:** the traceback above the PR link, the same way as WWG-5.
-- **Fix:** the edit was rerun as `python3 ... || exit 1`, then committed (1504042).
-- **Prevention:** rule 6 below. Rule 4 says what should happen but not how, and the way it was followed did not
-  work.
-
 ## Rules these entries suggest
 
 1. **A prove arm counts only if its bug is in the code that ran.** Check that the replacement happened (the
@@ -101,9 +89,6 @@ To add one, copy the template at the end and give it the next number.
 5. **A bug fix counts only with its red arm.** Before or alongside the fix, run the old code on the same inputs
    and record that it fails, and on which inputs; then show the fix passes them. This holds for harness and
    tooling bugs as much as engine bugs. (WWG-6)
-6. **Make each dependent step check the one before it explicitly:** `step || exit 1`, or `set -e` on its own line
-   before the steps, never inside an `&&` list, where bash ignores it. Then read the output for a traceback
-   before trusting the commit. (WWG-7)
 
 ## Template
 

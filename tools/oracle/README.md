@@ -28,6 +28,15 @@ To check every chart in a bounded class instead of random ones:
 Actions > exhaustive cross-check. What is compared, what the classes contain and leave out, and what a passing
 run proves: [EQUIVALENCE.md](EQUIVALENCE.md).
 
+Regression cases (`regressions/cases.json`): fixed charts for bugs found here, each naming its bug, with
+the steps statecharts-py records for them. CI (`oracle-regressions` in `.github/workflows/ci.yml`) replays them
+on every PR:
+
+    tools/oracle/crosscheck.sh - ../statecharts --cases "$PWD/tools/oracle/regressions/cases.json"
+
+To add one: add the chart to `regressions/record.py`, run `regressions/record.py ../statecharts-py >
+regressions/cases.json`, and show it fail on the code with the bug and pass on the fix.
+
 What it does:
 
 1. `tools/generate_differential.py` makes the charts with statecharts-py and records each step.

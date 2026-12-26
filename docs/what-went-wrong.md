@@ -64,6 +64,17 @@ To add one, copy the template at the end and give it the next number.
 - **Fix:** the doc changes were applied with the right anchor in the next commit (34a0d8e).
 - **Prevention:** rule 4 below.
 
+## WWG-6: A bridge bug was fixed without first showing it fail (2026-12-25)
+
+- **What happened:** while adding `--initial` (#19, PR #38), I found that `tools/oracle/cljs/oracle/chart.cljs`
+  dropped the `initial` attribute on `<state>` and `<scxml>`. I fixed it and showed only the green side (all
+  4,329 cases agree), not that the old code failed on the same cases.
+- **Effect:** the fix was right, but nothing showed it was needed or that it was the whole fix, until Avi asked.
+- **How it was caught:** Avi asked whether the bug had been reproduced before the fix.
+- **Fix:** the red arm was run on the same 4,329 cases with the old `chart.cljs`: 1,508 differ, all of them
+  with an `initial` attribute; with the fix, 0. Recorded in `tools/oracle/EQUIVALENCE.md`.
+- **Prevention:** rule 5 below.
+
 ## Rules these entries suggest
 
 1. **A prove arm counts only if its bug is in the code that ran.** Check that the replacement happened (the
@@ -75,6 +86,9 @@ To add one, copy the template at the end and give it the next number.
    measured first or labelled as an estimate or a hypothesis until it is. (WWG-3, WWG-4)
 4. **A step that fails stops the steps that depend on it.** Run edits, commits and pushes with `set -e`, or
    join them with `&&`, and check `git diff --stat` before committing. (WWG-5)
+5. **A bug fix counts only with its red arm.** Before or alongside the fix, run the old code on the same inputs
+   and record that it fails, and on which inputs; then show the fix passes them. This holds for harness and
+   tooling bugs as much as engine bugs. (WWG-6)
 
 ## Template
 

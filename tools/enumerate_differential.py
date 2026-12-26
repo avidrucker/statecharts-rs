@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enumerate every chart in a bounded class and record how statecharts-py runs it.
 
-Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--raise-entry-exit] [--guards] [--shard I/N] [--count] > cases.json
+Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--raise-entry-exit] [--guards] [--initial] [--shard I/N] [--count] > cases.json
 
 The class, for the given bounds:
 
@@ -26,6 +26,10 @@ The class, for the given bounds:
   X % 2 == 0 or X % 2 == 1; and each transition's content may also write X = (X + 1) % 97 (which flips its
   parity). X starts at 3. Transitions triggered otherwise keep their counter guard (the oracle translates one
   condition per transition).
+- Initial states (with --initial): each compound <state> uses its default (its first child), an initial
+  attribute naming any one of its descendants, or an <initial> element whose transition targets any one of its
+  descendants and writes `s.initial` to the trace; and <scxml> uses its default or an initial attribute naming
+  any one state.
 - Inputs: every sequence of exactly LENGTH events from e1..eEVENTS. Shorter sequences are prefixes of these.
 
 States are named s1, s2, ... in document order, so each chart in the class appears exactly once.
@@ -54,6 +58,7 @@ with_raise = "--raise" in sys.argv
 with_entry_exit = "--raise-entry-exit" in sys.argv
 RAISED = ["r1", "r2"] if with_raise or with_entry_exit else []
 with_guards = "--guards" in sys.argv
+with_initial = "--initial" in sys.argv
 WRITES = [None, "(X + 1) % 97"] if with_guards else [None]
 ENTRY_EXIT = [(a, b) for a in (None, "r1", "r2") for b in (None, "r1", "r2")] if with_entry_exit else [(None, None)]
 RAISES = [(), ("r1",), ("r2",), ("r1", "r2")] if with_raise else [()]
@@ -182,12 +187,34 @@ def trace(text):
     return f"<assign location=\"T\" expr=\"T + '{text};'\"/>"
 
 
+def initial_choices(states):
+    """Every choice of how <scxml> and each compound <state> pick their initial states.
+
+    Yields (root choice, {state index: choice}); a choice is None (the default), ("attr", target index) or
+    ("element", target index)."""
+    if not with_initial:
+        yield None, {}
+        return
+    compounds = [i for i, (_, kind, _, node) in enumerate(states) if kind == "state" and node[1]]
+
+    def below(i):
+        path = states[i][2]
+        return [j for j, (_, _, p, _) in enumerate(states) if len(p) > len(path) and p[: len(path)] == path]
+
+    root = [None, *[("attr", j) for j in range(len(states))]]
+    per = [[None, *[("attr", d) for d in below(i)], *[("element", d) for d in below(i)]] for i in compounds]
+    for r in root:
+        for picked in itertools.product(*per):
+            yield r, dict(zip(compounds, picked))
+
+
 def entry_exit_choices(states):
     """Every choice of (raised on entry, raised on exit) for each state."""
     return itertools.product(ENTRY_EXIT, repeat=len(states))
 
 
-def render(states, hist, transitions, raises_on=None):
+def render(states, hist, transitions, raises_on=None, initial=(None, {})):
+    root_initial, initials = initial
     tgts = targets(states, hist)
     history_of = {p: (hid, typ, d) for hid, p, typ, d in hist}
     by_source = {}
@@ -201,6 +228,10 @@ def render(states, hist, transitions, raises_on=None):
         on_entry, on_exit = raises_on[i] if raises_on else (None, None)
         body = [f"<onentry>{trace('+' + sid)}{f'<raise event=\"{on_entry}\"/>' if on_entry else ''}</onentry>",
                 f"<onexit>{trace('-' + sid)}{f'<raise event=\"{on_exit}\"/>' if on_exit else ''}</onexit>"]
+        choice = initials.get(i)
+        if choice and choice[0] == "element":
+            body.append(f'<initial><transition target="{states[choice[1]][0]}">'
+                        f"{trace(sid + '.initial')}</transition></initial>")
         if i in history_of:
             hid, typ, d = history_of[i]
             body.append(f'<history id="{hid}" type="{typ}"><transition target="{states[d][0]}">'
@@ -226,11 +257,14 @@ def render(states, hist, transitions, raises_on=None):
             if typ == "internal":
                 attrs.append('type="internal"')
             body.append(f"<transition {' '.join(attrs)}>{''.join(content)}</transition>")
-        return f'<{kind} id="{sid}">{"".join(body)}</{kind}>'
+        attr = f' initial="{states[choice[1]][0]}"' if choice and choice[0] == "attr" else ""
+        return f'<{kind} id="{sid}"{attr}>{"".join(body)}</{kind}>'
 
     roots = [node for (_, _, path, node) in states if len(path) == 1]
     return (
-        '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript">'
+        '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript"'
+        + (f' initial="{states[root_initial[1]][0]}"' if root_initial else "")
+        + '>'
         '<datamodel><data id="T" expr="\'\'"/><data id="N" expr="0"/>'
         + ('<data id="X" expr="3"/>' if with_guards else "")
         + "</datamodel>"
@@ -243,15 +277,17 @@ def charts():
     for kids in structures():
         states = numbered(kids)
         for hist in histories(states):
-            for raises_on in entry_exit_choices(states):
-                for transitions in transition_lists(options(states, hist)):
-                    yield render(states, hist, transitions, raises_on)
+            for initial in initial_choices(states):
+                for raises_on in entry_exit_choices(states):
+                    for transitions in transition_lists(options(states, hist)):
+                        yield render(states, hist, transitions, raises_on, initial)
 
 
 def main():
     sequences = [list(s) for s in itertools.product(EVENTS, repeat=length)]
     if "--count" in sys.argv:
         n = sum(count_lists(options(states, hist)) * len(ENTRY_EXIT) ** len(states)
+                * sum(1 for _ in initial_choices(states))
                 for states in map(numbered, structures()) for hist in histories(states))
         print(f"{n} charts, {n * len(sequences)} cases ({len(sequences)} event sequences each)")
         return

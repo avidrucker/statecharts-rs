@@ -28,7 +28,9 @@
 (defn- build [[tag a cs]]
   (let [id (keyword (get a "id"))]
     (case tag
-      ("state" "parallel" "final") (apply ({"state" e/state "parallel" e/parallel "final" e/final} tag) {:id id} (kids cs))
+      ("state" "parallel" "final") (apply ({"state" e/state "parallel" e/parallel "final" e/final} tag)
+                                          (cond-> {:id id} (get a "initial") (assoc :initial (keyword (get a "initial"))))
+                                          (kids cs))
       "onentry" (apply e/on-entry {} (kids cs))
       "onexit" (apply e/on-exit {} (kids cs))
       "initial" (apply e/initial {} (kids cs))
@@ -50,7 +52,9 @@
                        (e/script {:expr (fn [_ _] (swap! T str txt) nil)})))
       "datamodel" nil)))
 
-(defn statechart [tree] (apply chart/statechart {} (kids (nth tree 2))))
+(defn statechart [tree]
+  (let [a (nth tree 1)]
+    (apply chart/statechart (cond-> {} (get a "initial") (assoc :initial (keyword (get a "initial")))) (kids (nth tree 2)))))
 
 (defn observe
   "What the ports record after each step. An ended session is in no state (W3C exitInterpreter)."

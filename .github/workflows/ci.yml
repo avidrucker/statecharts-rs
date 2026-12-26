@@ -52,3 +52,33 @@ jobs:
           version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
           rustup toolchain install "$version" --profile minimal
           cargo "+$version" check --locked --all-features
+
+  # Fixed charts for bugs found in the cross-check harness or the engines (tools/oracle/regressions):
+  # replayed in this crate and in the Clojure library, sync and async. Pinned to a fork commit so a PR here
+  # is not failed by an unrelated change there; move the pin on purpose.
+  oracle-regressions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: avidrucker/statecharts
+          ref: 3958ac6001cd9b8464042a553dfcfa766bdc8835
+          path: _clj
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: tools/oracle/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+        working-directory: tools/oracle
+      - name: Replay the regression cases
+        env:
+          WORK: ${{ runner.temp }}/work
+        run: tools/oracle/crosscheck.sh - _clj --cases "$PWD/tools/oracle/regressions/cases.json"

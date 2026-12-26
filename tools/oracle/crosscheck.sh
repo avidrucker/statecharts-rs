@@ -2,6 +2,7 @@
 # Compare all three engines on random charts, or on every chart in a bounded class.
 #
 # Usage: tools/oracle/crosscheck.sh PATH_TO_STATECHARTS_PY PATH_TO_CLOJURE_CHECKOUT COUNT SEED [--order-sensitive]
+#        tools/oracle/crosscheck.sh - PATH_TO_CLOJURE_CHECKOUT --cases CASES.json
 #        tools/oracle/crosscheck.sh PATH_TO_STATECHARTS_PY PATH_TO_CLOJURE_CHECKOUT --exhaustive STATES EVENTS TRANSITIONS LENGTH [I/N] [--history] [--raise] [--raise-entry-exit] [--guards] [--initial]
 #
 # 1. statecharts-py makes COUNT random charts (or every chart in the class, see
@@ -13,13 +14,17 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 crate=$(cd "$here/../.." && pwd)
-py=$(cd "$1" && pwd); clj=$(cd "$2" && pwd); shift 2
+py=$1; [ "$py" = - ] || py=$(cd "$1" && pwd); clj=$(cd "$2" && pwd); shift 2
 
 work=${WORK:-$(mktemp -d)}
 mkdir -p "$work"
 echo "work directory: $work"
 python=${PYTHON:-python3}
-if [ "$1" = --exhaustive ]; then
+if [ "$1" = --cases ]; then
+  # Cases recorded earlier (expected steps included), such as tools/oracle/regressions/cases.json.
+  cp "$2" "$work/cases.json"
+  count=999999999
+elif [ "$1" = --exhaustive ]; then
   bounds=("$2" "$3" "$4" "$5"); shift 5; flags=()
   for a in "$@"; do
     case "$a" in

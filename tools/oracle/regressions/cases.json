@@ -1,0 +1,98 @@
+[
+ {
+  "guards": "oracle dropped the initial attribute (PR 38)",
+  "xml": "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" version=\"1.0\" datamodel=\"ecmascript\" initial=\"s2\"><datamodel><data id=\"T\" expr=\"''\"/><data id=\"N\" expr=\"0\"/></datamodel><state id=\"s1\"><onentry><assign location=\"T\" expr=\"T + '+s1;'\"/></onentry><onexit><assign location=\"T\" expr=\"T + '-s1;'\"/></onexit></state><final id=\"s2\"><onentry><assign location=\"T\" expr=\"T + '+s2;'\"/></onentry><onexit><assign location=\"T\" expr=\"T + '-s2;'\"/></onexit></final></scxml>",
+  "events": [
+   "e1"
+  ],
+  "steps": [
+   {
+    "states": [],
+    "trace": "+s2;-s2;",
+    "running": false
+   },
+   {
+    "states": [],
+    "trace": "",
+    "running": false
+   }
+  ]
+ },
+ {
+  "guards": "oracle dropped the initial attribute (PR 38)",
+  "xml": "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" version=\"1.0\" datamodel=\"ecmascript\" initial=\"s3\"><datamodel><data id=\"T\" expr=\"''\"/><data id=\"N\" expr=\"0\"/></datamodel><state id=\"s1\"><onentry><assign location=\"T\" expr=\"T + '+s1;'\"/></onentry><onexit><assign location=\"T\" expr=\"T + '-s1;'\"/></onexit><state id=\"s2\"><onentry><assign location=\"T\" expr=\"T + '+s2;'\"/></onentry><onexit><assign location=\"T\" expr=\"T + '-s2;'\"/></onexit></state><state id=\"s3\"><onentry><assign location=\"T\" expr=\"T + '+s3;'\"/></onentry><onexit><assign location=\"T\" expr=\"T + '-s3;'\"/></onexit></state></state></scxml>",
+  "events": [
+   "e1"
+  ],
+  "steps": [
+   {
+    "states": [
+     "s1",
+     "s3"
+    ],
+    "trace": "+s1;+s3;",
+    "running": true
+   },
+   {
+    "states": [
+     "s1",
+     "s3"
+    ],
+    "trace": "",
+    "running": true
+   }
+  ]
+ },
+ {
+  "guards": "oracle dropped the initial attribute (PR 38)",
+  "xml": "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" version=\"1.0\" datamodel=\"ecmascript\"><datamodel><data id=\"T\" expr=\"''\"/><data id=\"N\" expr=\"0\"/></datamodel><state id=\"s1\" initial=\"s3\"><onentry><assign location=\"T\" expr=\"T + '+s1;'\"/></onentry><onexit><assign location=\"T\" expr=\"T + '-s1;'\"/></onexit><state id=\"s2\"><onentry><assign location=\"T\" expr=\"T + '+s2;'\"/></onentry><onexit><assign location=\"T\" expr=\"T + '-s2;'\"/></onexit></state><state id=\"s3\"><onentry><assign location=\"T\" expr=\"T + '+s3;'\"/></onentry><onexit><assign location=\"T\" expr=\"T + '-s3;'\"/></onexit></state></state></scxml>",
+  "events": [
+   "e1"
+  ],
+  "steps": [
+   {
+    "states": [
+     "s1",
+     "s3"
+    ],
+    "trace": "+s1;+s3;",
+    "running": true
+   },
+   {
+    "states": [
+     "s1",
+     "s3"
+    ],
+    "trace": "",
+    "running": true
+   }
+  ]
+ },
+ {
+  "guards": "oracle dropped the initial attribute (PR 38)",
+  "xml": "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" version=\"1.0\" datamodel=\"ecmascript\"><datamodel><data id=\"T\" expr=\"''\"/><data id=\"N\" expr=\"0\"/></datamodel><state id=\"s1\" initial=\"s4\"><onentry><assign location=\"T\" expr=\"T + '+s1;'\"/></onentry><onexit><assign location=\"T\" expr=\"T + '-s1;'\"/></onexit><state id=\"s2\"><onentry><assign location=\"T\" expr=\"T + '+s2;'\"/></onentry><onexit><assign location=\"T\" expr=\"T + '-s2;'\"/></onexit></state><state id=\"s3\"><onentry><assign location=\"T\" expr=\"T + '+s3;'\"/></onentry><onexit><assign location=\"T\" expr=\"T + '-s3;'\"/></onexit><state id=\"s4\"><onentry><assign location=\"T\" expr=\"T + '+s4;'\"/></onentry><onexit><assign location=\"T\" expr=\"T + '-s4;'\"/></onexit></state></state></state></scxml>",
+  "events": [
+   "e1"
+  ],
+  "steps": [
+   {
+    "states": [
+     "s1",
+     "s3",
+     "s4"
+    ],
+    "trace": "+s1;+s3;+s4;",
+    "running": true
+   },
+   {
+    "states": [
+     "s1",
+     "s3",
+     "s4"
+    ],
+    "trace": "",
+    "running": true
+   }
+  ]
+ }
+]

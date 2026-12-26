@@ -4,6 +4,8 @@ Mistakes made while working on this repo, oldest first. Each entry says what hap
 it was caught, how it was fixed, and what prevents it. A mistake gets its entry on the day it is found
 (tracked in avidrucker/cross-repo-experiments#8).
 
+Ideas these entries suggest are in `docs/claude-ideas.md`. They are not rules.
+
 To add one, copy the template at the end and give it the next number.
 
 ## WWG-1: Two planted history bugs were never planted (2026-12-25)
@@ -18,7 +20,7 @@ To add one, copy the template at the end and give it the next number.
 - **How it was caught:** the script's own assertion printed a traceback just above each result.
 - **Fix:** the arms were rerun with the strings passed whole. They gave 46 and 4,880 differing cases
   (`tools/oracle/EQUIVALENCE.md`, History).
-- **Prevention:** rule 1 below.
+- **Prevention:** idea 1 in `docs/claude-ideas.md` (not approved).
 
 ## WWG-2: A stale build made unchanged Rust code look wrong (2026-12-25)
 
@@ -31,7 +33,7 @@ To add one, copy the template at the end and give it the next number.
   `touch src/machine.rs` then agreed on all 33,825 and all 20,004 cases.
 - **Fix:** the script writes restored files fresh, so their timestamp is new. `EQUIVALENCE.md` says how to
   restore a planted Rust file.
-- **Prevention:** rule 2 below.
+- **Prevention:** idea 2 in `docs/claude-ideas.md` (not approved).
 
 ## WWG-3: The 2-state history claim was stated before it was measured (2026-12-25)
 
@@ -40,7 +42,7 @@ To add one, copy the template at the end and give it the next number.
 - **How it was caught:** I noticed it while writing up #16.
 - **Fix:** I measured it: with deep history treated as shallow, Rust still agrees on all 17,448 cases of
   2 2 2 3 `--history`. That result is in `EQUIVALENCE.md`.
-- **Prevention:** rule 3 below.
+- **Prevention:** idea 3 in `docs/claude-ideas.md` (not approved).
 
 ## WWG-4: The time per shard was underestimated (2026-12-25)
 
@@ -50,7 +52,7 @@ To add one, copy the template at the end and give it the next number.
   job limit, so nothing failed.
 - **How it was caught:** CI run 51701260279.
 - **Fix:** `EQUIVALENCE.md` gives the measured times.
-- **Prevention:** rule 3 below.
+- **Prevention:** idea 3 in `docs/claude-ideas.md` (not approved).
 
 ## WWG-5: A commit went out without the doc changes it claimed (2026-12-25)
 
@@ -62,7 +64,7 @@ To add one, copy the template at the end and give it the next number.
   sizes and prove arms, but the file was unchanged. The CI runs were not affected, because they do not read it.
 - **How it was caught:** the traceback in the output, just above the PR link.
 - **Fix:** the doc changes were applied with the right anchor in the next commit (34a0d8e).
-- **Prevention:** rule 4 below.
+- **Prevention:** idea 4 in `docs/claude-ideas.md` (not approved).
 
 ## WWG-6: A bridge bug was fixed without first showing it fail (2026-12-25)
 
@@ -73,22 +75,19 @@ To add one, copy the template at the end and give it the next number.
 - **How it was caught:** Avi asked whether the bug had been reproduced before the fix.
 - **Fix:** the red arm was run on the same 4,329 cases with the old `chart.cljs`: 1,508 differ, all of them
   with an `initial` attribute; with the fix, 0. Recorded in `tools/oracle/EQUIVALENCE.md`.
-- **Prevention:** rule 5 below.
+- **Prevention:** idea 5 in `docs/claude-ideas.md` (not approved).
 
-## Rules these entries suggest
+## WWG-7: The same commit-without-its-doc mistake as WWG-5, a second time (2026-12-26)
 
-1. **A prove arm counts only if its bug is in the code that ran.** Check that the replacement happened (the
-   diff is not empty), and stop the script if it did not. A prove arm that reports no difference is
-   suspect until that check passes. (WWG-1)
-2. **After restoring a planted file, rebuild, and rerun the control arm** before trusting the next result.
-   Restore by writing the file, or `touch` it, never by moving a backup back. (WWG-2)
-3. **Measure before stating, or label it.** A claim about behavior, or an estimate of time or size, is either
-   measured first or labelled as an estimate or a hypothesis until it is. (WWG-3, WWG-4)
-4. **A step that fails stops the steps that depend on it.** Run edits, commits and pushes with `set -e`, or
-   join them with `&&`, and check `git diff --stat` before committing. (WWG-5)
-5. **A bug fix counts only with its red arm.** Before or alongside the fix, run the old code on the same inputs
-   and record that it fails, and on which inputs; then show the fix passes them. This holds for harness and
-   tooling bugs as much as engine bugs. (WWG-6)
+- **What happened:** for issue 20 (PR 39), the `EQUIVALENCE.md` edit stopped on a stale anchor, as in WWG-5. The
+  command started with `cd /tmp/rsq && set -e && python3 - <<EOF`. bash does not apply `set -e` to a command in an
+  `&&` list, so the failure did not stop the `git commit`, `git push` and PR that followed.
+- **Effect:** PR 39's first commit, and its description, went out without the `EQUIVALENCE.md` changes. The CI
+  runs were not affected, because they do not read it.
+- **How it was caught:** the traceback above the PR link, the same way as WWG-5.
+- **Fix:** the edit was rerun as `python3 ... || exit 1`, then committed (1504042).
+- **Prevention:** idea 6 in `docs/claude-ideas.md` (not approved). Idea 4 says what should happen but not how,
+  and the way it was followed did not work.
 
 ## Template
 
@@ -99,5 +98,5 @@ To add one, copy the template at the end and give it the next number.
 - **Effect:**
 - **How it was caught:**
 - **Fix:**
-- **Prevention:** <a rule above, a new rule, or why none is needed>
+- **Prevention:** <an idea in `docs/claude-ideas.md`, or why none is needed>
 ```

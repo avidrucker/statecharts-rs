@@ -100,8 +100,8 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 
 | 3 1 2 2 `--multi-target` | 5,343 | 5,343 | about 2 min |
 | 5 1 1 1 `--multi-target` | 14,761 | 14,761 | about 4.5 min |
-| 3 2 2 3 `--multi-target` | 11,784 | 94,272 | about 25 min (estimate) |
-| 5 1 2 1 `--multi-target` | 747,977 | 747,977 | about 3.5 h (estimate) |
+| 3 2 2 3 `--multi-target` | 11,784 | 94,272 | about 25 min (estimate); 175 to 294 s a shard with 8 shards in CI |
+| 5 1 2 1 `--multi-target` | 747,977 | 747,977 | about 3.5 h (estimate); 1,649 to 3,226 s a shard with 8 shards in CI, with nbb's heap raised to 12 GB |
 
 **Smallest bounds that test history.** Deep and shallow history differ only when the history's parent has a
 grandchild, so at least 3 states. History changes anything only when the active states are not the defaults at
@@ -143,6 +143,8 @@ transitions, handling them newest first still agrees on all 20,004 cases of 2 1 
 | 2026-12-25 | 3 2 1 2 `--initial` | 25,628 | statecharts-py bed0ce7, this crate e65f1d7, fork 3958ac6 (CI run 51808339116, 8 shards) | all agree |
 | 2026-12-26 | 3 1 2 2 `--multi-target` | 5,343 | statecharts-py `main`, this crate (issue 20 branch), fork `main` (one machine) | all agree |
 | 2026-12-26 | 5 1 1 1 `--multi-target` | 14,761 | statecharts-py `main`, this crate (issue 20 branch), fork `main` (one machine) | all agree |
+| 2026-12-26 | 3 2 2 3 `--multi-target` | 94,272 | statecharts-py bed0ce7, this crate 6d528d5, fork 3958ac6 (CI run 51874817725, 8 shards) | all agree |
+| 2026-12-26 | 5 1 2 1 `--multi-target` | 747,977 | statecharts-py bed0ce7, this crate 2e0261e, fork 3958ac6 (CI run 51875515393, 8 shards; the first run, 51874810310, ran out of nbb's 4 GB heap) | all agree |
 | 2026-12-25 | 3 2 2 3 `--history` | 598,040 | statecharts-py 72b56e1, this crate b443510, fork 37207e5 (CI run 51701260279, 8 shards, 1,089 to 2,266 s each) | all agree |
 
 ## Checking that the comparison can fail

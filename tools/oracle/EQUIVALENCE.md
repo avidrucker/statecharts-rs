@@ -59,14 +59,15 @@ at 3. (Transitions that are eventless or triggered by a raised event keep their 
 translates one condition per transition.) With `--initial`, each compound `<state>` uses its default (first child),
 an `initial` attribute naming any one descendant, or an `<initial>` element whose transition targets any one
 descendant (and writes `s.initial` to the trace), and `<scxml>` uses its default or an `initial` attribute naming
-any one state. A run that passes proves, for that class:
+any one state. With `--multi-target`, a transition may also target a pair of states in different regions of the
+same `<parallel>` (neither containing the other), in either order. A run that passes proves, for that class:
 
 > For every chart in the class and every sequence of LENGTH events, the engines agree on every step.
 
 Every gap below, and every element under "What is not compared", has its own issue; the list and the order to
 work them are in issue #29. It does not yet include guards that combine conditions or that test anything other
 than `In()`, the parity of X and the counter,
-transitions to several states, or `done.state` events. Those are only sampled by the random class. Adding one
+transitions to more than two states, or `done.state` events. Those are only sampled by the random class. Adding one
 to the enumerator multiplies the class's size.
 
 Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, about 86 cases a second):
@@ -97,11 +98,23 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 | 3 2 1 2 `--initial` | 6,407 | 25,628 | about 8 min (estimate); 54 to 83 s a shard with 8 shards in CI |
 | 3 1 2 2 `--initial` | 78,221 | 78,221 | about 25 min (estimate); 167 to 235 s a shard with 8 shards in CI |
 
+| 3 1 2 2 `--multi-target` | 5,343 | 5,343 | about 2 min |
+| 5 1 1 1 `--multi-target` | 14,761 | 14,761 | about 4.5 min |
+| 3 2 2 3 `--multi-target` | 11,784 | 94,272 | about 25 min (estimate) |
+| 5 1 2 1 `--multi-target` | 747,977 | 747,977 | about 3.5 h (estimate) |
+
 **Smallest bounds that test history.** Deep and shallow history differ only when the history's parent has a
 grandchild, so at least 3 states. History changes anything only when the active states are not the defaults at
 the time it records, so at least 2 transitions (one to move away from the defaults, one to leave and re-enter).
 With 2 states, Rust with deep history treated as shallow still agrees on all 17,448 cases, so a 2-state run
 proves nothing about deep history.
+
+**Smallest bounds that test transitions to several states.** If an engine entered only the first target, the
+second target's region would still be entered, through its default state. So the bug shows only when the
+second target is not its region's default: a region with at least two states, at least 5 states in all (for
+example a parallel over `s2` and `s3`, where `s3` holds `s4` and `s5`, and the target is `s2 s5`). With 3
+states, "only the first target entered" agrees on all 5,343 cases of 3 1 2 2 `--multi-target`, in every
+engine; with 5 (5 1 1 1), 246 cases differ.
 
 **Smallest bounds that test the order of raised events.** Two raised events are handled in the order they were
 raised only if both have a transition, and something raised them both: at least 3 transitions. With 2
@@ -128,6 +141,8 @@ transitions, handling them newest first still agrees on all 20,004 cases of 2 1 
 | 2026-12-25 | 3 1 1 2 `--initial` | 4,329 | statecharts-py `main`, this crate (#19 branch), fork `main` (one machine) | all agree |
 | 2026-12-25 | 3 1 2 2 `--initial` | 78,221 | statecharts-py bed0ce7, this crate e65f1d7, fork 3958ac6 (CI run 51808330651, 8 shards) | all agree |
 | 2026-12-25 | 3 2 1 2 `--initial` | 25,628 | statecharts-py bed0ce7, this crate e65f1d7, fork 3958ac6 (CI run 51808339116, 8 shards) | all agree |
+| 2026-12-26 | 3 1 2 2 `--multi-target` | 5,343 | statecharts-py `main`, this crate (issue 20 branch), fork `main` (one machine) | all agree |
+| 2026-12-26 | 5 1 1 1 `--multi-target` | 14,761 | statecharts-py `main`, this crate (issue 20 branch), fork `main` (one machine) | all agree |
 | 2026-12-25 | 3 2 2 3 `--history` | 598,040 | statecharts-py 72b56e1, this crate b443510, fork 37207e5 (CI run 51701260279, 8 shards, 1,089 to 2,266 s each) | all agree |
 
 ## Checking that the comparison can fail
@@ -195,6 +210,15 @@ The oracle itself had this bug: `cljs/oracle/chart.cljs` dropped the `initial` a
 `chart.cljs` (main before #38), 1,508 of the 4,329 cases differ, and every one of them has an `initial`
 attribute; the 2,821 without one agree. With the fix, none differ. Smallest: `<scxml initial="s2">` over
 `<state id="s1"/>` and `<final id="s2"/>`: the ports start in s2 and end; the old oracle started in s1.
+
+Transitions to several states, with the 14,761 cases of 5 1 1 1 `--multi-target` (on 3 1 2 2, 0 differ; see
+above):
+
+| Planted bug | Cases that differ |
+|---|---|
+| Clojure sync: only the first target entered (`compute-entry-set!`: the first of the targets and of the effective targets) | 246 |
+| Clojure async only: the same | 246 in each async flavor |
+| Rust: the same (`enter_states`, `src/machine.rs`) | 246 |
 
 When planting a bug in Rust by hand, restore the file so that its timestamp is newer than the planted build
 (write it, or `touch` it). Restored with its old timestamp, cargo keeps the planted build: on 2026-12-25 that made

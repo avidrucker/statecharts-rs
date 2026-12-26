@@ -3,7 +3,7 @@
 #
 # Usage: tools/oracle/crosscheck.sh PATH_TO_STATECHARTS_PY PATH_TO_CLOJURE_CHECKOUT COUNT SEED [--order-sensitive]
 #        tools/oracle/crosscheck.sh - PATH_TO_CLOJURE_CHECKOUT --cases CASES.json
-#        tools/oracle/crosscheck.sh PATH_TO_STATECHARTS_PY PATH_TO_CLOJURE_CHECKOUT --exhaustive STATES EVENTS TRANSITIONS LENGTH [I/N] [--history] [--raise] [--raise-entry-exit] [--guards] [--initial]
+#        tools/oracle/crosscheck.sh PATH_TO_STATECHARTS_PY PATH_TO_CLOJURE_CHECKOUT --exhaustive STATES EVENTS TRANSITIONS LENGTH [I/N] [--history] [--raise] [--raise-entry-exit] [--guards] [--initial] [--multi-target]
 #
 # 1. statecharts-py makes COUNT random charts (or every chart in the class, see
 #    tools/enumerate_differential.py; I/N runs shard I of N; --history adds history states) and records how
@@ -34,6 +34,7 @@ elif [ "$1" = --exhaustive ]; then
       --raise-entry-exit) bounds+=(--raise-entry-exit) ;;
       --guards) bounds+=(--guards) ;;
       --initial) bounds+=(--initial) ;;
+      --multi-target) bounds+=(--multi-target) ;;
       *) echo "unknown argument: $a" >&2; exit 2 ;;
     esac
   done
@@ -53,7 +54,9 @@ DIFFERENTIAL_CASES="$work/cases.json" cargo test --quiet --manifest-path "$crate
 
 [ -d "$here/node_modules/nbb" ] || (cd "$here" && pnpm install --frozen-lockfile --silent)
 (cd "$work" && "$python" "$here/setup.py" "$clj")
-export NODE_OPTIONS="--import $here/h.mjs"
+# nbb holds all of trees.json in memory; a shard of 5-state charts outgrew node's default 4 GB heap (CI run
+# 51874810310). NODE_HEAP_MB sets the limit; GitHub's ubuntu-latest runners have 16 GB.
+export NODE_OPTIONS="--import $here/h.mjs --max-old-space-size=${NODE_HEAP_MB:-12288}"
 cp="$work/src:$here/stubs:$here/cljs"
 echo "== Clojure, sync"
 (cd "$work" && "$here/node_modules/.bin/nbb" --classpath "$cp" "$here/diff.cljs" trees.json diffs.json) || status=1

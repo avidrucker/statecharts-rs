@@ -382,14 +382,14 @@ def main():
 
             def deliver_due(wm):
                 """Deliver every due queued event, one at a time, earliest due first (ties in the order sent)."""
-                for _ in range(1000):
+                for _ in range(100):
                     due = [e for e in queue._pending if e[0] <= clock.now()]
                     if not due or not wm.running:
                         return wm
                     first_due = min(due, key=lambda e: (e[0], e[1]))
                     queue._pending.remove(first_due)
                     wm = process_event(env, wm, first_due[2])
-                raise RuntimeError("more than 1000 queued events in one step")
+                raise RuntimeError("more than 100 queued events in one step")
 
             wm = deliver_due(initialize(env))
             step, seen = snapshot(wm, 0)

@@ -86,22 +86,23 @@ impl Queue {
         }
     }
 
-    fn deliver_due(&mut self, machine: &Machine, mut memory: WorkingMemory) -> WorkingMemory {
-        for _ in 0..1000 {
+    /// Err when a step delivers more than 100 events: a loop, counted as a difference, not a crash.
+    fn deliver_due(&mut self, machine: &Machine, mut memory: WorkingMemory) -> Result<WorkingMemory, String> {
+        for _ in 0..100 {
             let next = (self.pending.iter().enumerate())
                 .filter(|(_, (due, _, _))| *due <= self.now)
                 .min_by_key(|(_, (due, sent, _))| (*due, *sent))
                 .map(|(i, _)| i);
-            let Some(i) = next else { return memory };
+            let Some(i) = next else { return Ok(memory) };
             if !memory.is_running() {
-                return memory;
+                return Ok(memory);
             }
             let (_, _, event) = self.pending.remove(i);
             let step: Step = machine.step(&memory, event).unwrap();
             self.apply(&step.effects);
             memory = step.memory;
         }
-        panic!("more than 1000 queued events in one step");
+        Err("more than 100 queued events in one step".into())
     }
 }
 
@@ -123,7 +124,13 @@ fn compare(path: &str) {
         let mut queue = Queue::default();
         let start = machine.start(StartOptions::default()).unwrap();
         queue.apply(&start.effects);
-        let mut memory = queue.deliver_due(&machine, start.memory);
+        let mut memory = match queue.deliver_due(&machine, start.memory) {
+            Ok(m) => m,
+            Err(e) => {
+                failures.push(format!("case {i}, start: {e}\n{}", case.xml));
+                continue;
+            }
+        };
         let mut seen = 0;
         let events = std::iter::once(None).chain(case.events.iter().map(Some));
         for (event, expected) in events.zip(&case.steps) {
@@ -136,7 +143,13 @@ fn compare(path: &str) {
                 }
                 None => {}
             }
-            memory = queue.deliver_due(&machine, memory);
+            memory = match queue.deliver_due(&machine, memory) {
+                Ok(m) => m,
+                Err(e) => {
+                    failures.push(format!("case {i}, {event:?}: {e}\n{}", case.xml));
+                    break;
+                }
+            };
             let actual = observe(&memory, &mut seen);
             if actual != *expected {
                 failures.push(format!(

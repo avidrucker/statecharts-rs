@@ -21,7 +21,7 @@
                          :else (sp/process-event! pr en wm (keyword ev)))
                 ;; Deliver due queued events one at a time, as the other harnesses do.
                 wm (loop [wm wm n 0]
-                     (assert (< n 1000) "more than 1000 queued events in one step")
+                     (assert (< n 100) "more than 100 queued events in one step")
                      (if-let [qe (and (::sc/running? wm) (oc/take-due en))]
                        (recur (sp/process-event! pr en wm qe) (inc n))
                        wm))

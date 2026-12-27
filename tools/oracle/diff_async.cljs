@@ -16,15 +16,18 @@
                         m))))
 
 (defn- deliver-due [pr en wm n]
-  (assert (< n 1000) "more than 1000 queued events in one step")
-  (if-let [qe (and (::sc/running? wm) (oc/take-due en))]
-    (p/then (sp/process-event! pr en wm qe) (fn [wm] (deliver-due pr en wm (inc n))))
-    wm))
+  (if (>= n 100)
+    (p/rejected (js/Error. "more than 100 queued events in one step"))
+    (if-let [qe (and (::sc/running? wm) (oc/take-due en))]
+      (p/then (sp/process-event! pr en wm qe) (fn [wm] (deliver-due pr en wm (inc n))))
+      wm)))
 
 (defn- drive [mk reg how tree events]
   (oc/reset-data!)
   (let [en (mk) _ (reg en :c (wrap (oc/statechart tree) how)) pr (::sc/processor en)]
-    (reduce (fn [a ev]
+    ;; A case that throws or loops is recorded as a difference, never left unhandled.
+    (p/catch
+     (reduce (fn [a ev]
               (p/then a (fn [[wm out]]
                           (if (and wm (not (::sc/running? wm)))
                             [wm out]
@@ -35,7 +38,8 @@
                                             ;; Deliver due queued events one at a time, awaiting each.
                                             (fn [wm] (deliver-due pr en wm 0)))
                                     (fn [wm] [wm (conj out (oc/observe wm))]))))))
-            (p/resolved [nil []]) (cons nil events))))
+            (p/resolved [nil []]) (cons nil events))
+     (fn [e] [nil [{:error (str (.-message e))}]]))))
 
 (def strict-async #(assoc (sa/simple-env) ::sc/errors-abort-siblings? true))
 (def promised (fn [f] (fn [e d] (p/then (p/resolved nil) (fn [_] (f e d))))))

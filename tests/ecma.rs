@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 use statecharts::*;
 use std::{cell::RefCell, rc::Rc};
 
+mod common;
+
 type Log = Rc<RefCell<Vec<(String, Value)>>>;
 
 /// What an expression gives inside a running chart, or `None` if it is an error.
@@ -377,10 +379,16 @@ fn near(a: &Value, b: &Value) -> bool {
 fn control_w3c_224_the_generated_id_is_right_and_only_the_guard_is_unsupported() {
     let x = std::fs::read_to_string("tests/w3c/cases/test224.scxml").unwrap();
     let (a, b) = (x.find("<transition cond=").unwrap(), x.find("target=\"pass\"").unwrap());
-    // The top-level final state that the session ended in.
+    // The pass or fail state reached, with the chart wrapped in _root as the W3C test does, so
+    // reaching it does not end the session (fulcrologic/statecharts' IRP README).
     let state_after = |text: &str| {
-        let s = Session::start(scxml::from_str(text).unwrap()).unwrap();
-        s.memory().final_state().unwrap_or_default().to_string()
+        let s =
+            Session::start(scxml::from_str(&common::wrap_in_root(text).unwrap()).unwrap()).unwrap();
+        s.configuration()
+            .iter()
+            .filter(|id| *id == "pass" || *id == "fail")
+            .cloned()
+            .collect::<String>()
     };
     let with =
         |guard: &str| state_after(&format!("{}<transition cond=\"{guard}\" {}", &x[..a], &x[b..]));

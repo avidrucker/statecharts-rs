@@ -20,6 +20,13 @@ Two engines **agree on a case** when every step is equal in all three fields. St
 steps; this crate (`tests/differential.rs`) and the Clojure engine (`diff.cljs`) must reproduce them, and the
 Clojure async engine must reproduce its sync engine (`diff_async.cljs`).
 
+With `--send`, an input may also be a **time step** (`+100`: every engine's clock moves 100 ms). Each harness
+holds the queued events of its engine: after the start and after each input, it delivers every due event one
+at a time, earliest due first (ties in the order sent), then records the step. A step that delivers more than
+100 events counts as a difference. The Clojure harnesses use Tony's manual queue, with `util/now-ms` read from
+the harness clock; this crate's harness keeps the queue itself, from the `Send`, `Cancel` and `EndSession`
+effects of `Machine::step`; statecharts-py's uses `MemoryEventQueue` with a `ManualClock`.
+
 So the comparison covers: which transitions are enabled and chosen (including conflicts, document order and
 priority), exit and entry sets and their order, the order of all executable content, history, final states
 and the end of a session, eventless transitions, and internal events.
@@ -31,7 +38,8 @@ and the end of a session, eventless transitions, and internal events.
   are not checked here; IRP tests and each repo's own tests cover them.
 - **Expressions.** The ports evaluate ECMAScript; the Clojure side gets functions translated from a fixed set
   of expressions (`cljs/oracle/chart.cljs`). Agreement holds for that set only.
-- **Elements the charts never contain:** `<send>` (delays, targets), `<cancel>`, `<invoke>`, `<script>`,
+- **Elements the charts never contain:** `<send>` to other targets or with other delays than 100 ms, more
+  than one delayed `<send>` per chart, `<invoke>`, `<script>`,
   `<log>`, `donedata`, error events (`error.execution`, `error.communication`), late binding.
 - **What only one implementation has:** persistence (statecharts-py, this crate, statecharts-sql), the
   Fulcro integration, event loops.
@@ -62,7 +70,11 @@ descendant (and writes `s.initial` to the trace), and `<scxml>` uses its default
 any one state. With `--multi-target`, a transition may also target a pair of states in different regions of the
 same `<parallel>` (neither containing the other), in either order. With `--done-state`, a transition may also be
 triggered by `done.state.ID` for any compound or parallel state, or by the prefix `done.state`; those transitions
-keep the counter guard, so re-entering a final state cannot loop. A run that passes proves, for that class:
+keep the counter guard, so re-entering a final state cannot loop. With `--send`, an unguarded transition may also
+send `e1` to its own session, with `<send event="e1" id="d" delay="100ms"/>` (at most one per chart: Tony's
+library uses a send's element id as its send id, and element ids are unique) or with no delay (that transition
+gets the counter guard), or run `<cancel sendid="d"/>`; and inputs may also be `+100`. A run that passes
+proves, for that class:
 
 > For every chart in the class and every sequence of LENGTH events, the engines agree on every step.
 
@@ -108,7 +120,12 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 | 2 2 2 3 `--done-state` | 1,648 | 13,184 | 263 s (done events never fire: see below) |
 | 3 1 2 2 `--done-state` | 17,170 | 17,170 | 371 s |
 | 3 2 2 3 `--done-state` | 26,681 | 213,448 | 325 to 500 s a shard with 8 shards in CI |
-| 5 1 2 1 `--done-state` | 2,465,878 | 2,465,878 | shard 0/64 (38,530 cases): 922 s; the whole class not run yet (issue #21) |
+| 5 1 2 1 `--done-state` | 2,465,878 | 2,465,878 | shard 0/64 (38,530 cases): 922 s; the whole class not run yet (issue #46) |
+
+| 2 1 2 3 `--send` | 4,768 | 38,144 | 651 s |
+| 2 2 2 3 `--send` | 10,615 | 286,605 | 305 to 622 s a shard with 8 shards in CI |
+| 3 1 2 2 `--send` | 64,899 | 259,596 | 405 to 639 s a shard with 8 shards in CI |
+| 3 2 2 3 `--send` | 154,743 (before the one-delayed-send limit) | about 4 million | not run: too large |
 
 **Smallest bounds that test history.** Deep and shallow history differ only when the history's parent has a
 grandchild, so at least 3 states. History changes anything only when the active states are not the defaults at
@@ -130,6 +147,13 @@ With 2 states, no done-triggered transition fires in any of the 13,184 cases of 
 raised when its first region finishes, instead of its last, shows only with a region that finishes and one that
 does not: at least 5 states and 2 transitions (5 1 2 1). The full class, 2,465,878 cases, is not run yet: Avi
 deferred it as too expensive for now (issue #21); shard 0/64 is checked below.
+
+**Smallest bounds that test sends.** A delayed send that is delivered too early shows with one transition
+that sends, then a step: 2 1 2 3 `--send` shows it in 5,903 of 38,144 cases. A cancel that does not stop the
+event needs a send, a cancel that runs after it, and a time step: at least 2 transitions and 3 inputs (702 cases
+of the same 38,144). A difference that only Tony's queue can make is untested if it is never reached: it puts an
+event sent with no delay 1 ms before "now", where the ports put it at "now", which matters only when it is due
+at the same moment as a delayed event; no case in the runs below differs.
 
 **Smallest bounds that test the order of raised events.** Two raised events are handled in the order they were
 raised only if both have a transition, and something raised them both: at least 3 transitions. With 2
@@ -156,6 +180,9 @@ transitions, handling them newest first still agrees on all 20,004 cases of 2 1 
 | 2026-12-25 | 3 1 1 2 `--initial` | 4,329 | statecharts-py `main`, this crate (#19 branch), fork `main` (one machine) | all agree |
 | 2026-12-25 | 3 1 2 2 `--initial` | 78,221 | statecharts-py bed0ce7, this crate e65f1d7, fork 3958ac6 (CI run 51808330651, 8 shards) | all agree |
 | 2026-12-25 | 3 2 1 2 `--initial` | 25,628 | statecharts-py bed0ce7, this crate e65f1d7, fork 3958ac6 (CI run 51808339116, 8 shards) | all agree |
+| 2026-12-27 | 2 1 2 3 `--send` | 38,144 | statecharts-py bed0ce7, this crate (issue 22 branch), fork 3958ac6 (one machine) | all agree |
+| 2026-12-27 | 2 2 2 3 `--send` | 286,605 | statecharts-py `main`, this crate 2a15a93, fork `main` (CI run 52152479294, 8 shards) | all agree |
+| 2026-12-27 | 3 1 2 2 `--send` | 259,596 | statecharts-py `main`, this crate 2a15a93, fork `main` (CI run 52152491472, 8 shards) | all agree |
 | 2026-12-27 | 2 2 2 3 `--done-state` | 13,184 | statecharts-py bed0ce7, this crate (issue 21 branch), fork 3958ac6 (one machine) | all agree (no done event fires) |
 | 2026-12-27 | 3 1 2 2 `--done-state` | 17,170 | statecharts-py bed0ce7, this crate (issue 21 branch), fork 3958ac6 (one machine) | all agree |
 | 2026-12-27 | 5 1 2 1 `--done-state`, shard 0/64 | 38,530 | statecharts-py bed0ce7, this crate (issue 21 branch), fork 3958ac6 (one machine) | all agree |
@@ -251,6 +278,17 @@ Done events, with shard 0/64 of 5 1 2 1 `--done-state` (38,530 cases; 0 differ u
 
 The async check compares the async engine with the sync one, so a bug planted in both shows no difference there:
 plant it in the async engine alone.
+
+Sends, with the 38,144 cases of 2 1 2 3 `--send` (0 differ unplanted):
+
+| Planted bug | Cases that differ |
+|---|---|
+| Clojure sync: delays ignored (`:delay 0` in the `:send` content) | 5,903 |
+| Clojure async only: the same | 5,903 in each async flavor |
+| Rust: the same (`send`, `src/machine.rs`: delay 0) | 5,903 |
+| Clojure sync: a cancelled event still delivered (the `:cancel` content does nothing) | 702 |
+| Clojure async only: the same | 702 in each async flavor |
+| Rust: the same (no `Cancel` effect) | 702 |
 
 When planting a bug in Rust by hand, restore the file so that its timestamp is newer than the planted build
 (write it, or `touch` it). Restored with its old timestamp, cargo keeps the planted build: on 2026-12-25 that made

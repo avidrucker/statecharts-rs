@@ -15,9 +15,16 @@
     (let [en (simple/strict-env) _ (simple/register! en :c (oc/statechart tree)) pr (::sc/processor en)]
       (loop [evs (cons nil events) exp steps wm nil]
         (when (seq evs)
-          (let [wm (if (nil? (first evs))
-                     (sp/start! pr en :c {::sc/session-id :s})
-                     (sp/process-event! pr en wm (keyword (first evs))))
+          (let [ev (first evs)
+                wm (cond (nil? ev) (sp/start! pr en :c {::sc/session-id :s})
+                         (= ev oc/time-step) (do (swap! oc/clock + 100) wm)
+                         :else (sp/process-event! pr en wm (keyword ev)))
+                ;; Deliver due queued events one at a time, as the other harnesses do.
+                wm (loop [wm wm n 0]
+                     (assert (< n 100) "more than 100 queued events in one step")
+                     (if-let [qe (and (::sc/running? wm) (oc/take-due en))]
+                       (recur (sp/process-event! pr en wm qe) (inc n))
+                       wm))
                 got (oc/observe wm)
                 x (first exp)
                 want {:states (get x "states") :trace (get x "trace") :running (get x "running")}]

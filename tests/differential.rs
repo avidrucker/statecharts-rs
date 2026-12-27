@@ -5,7 +5,7 @@
 #![cfg(feature = "scxml")]
 
 use serde::Deserialize;
-use statecharts::{scxml, Machine, StartOptions, WorkingMemory};
+use statecharts::{scxml, Effect, Event, Machine, StartOptions, Step, WorkingMemory};
 
 #[derive(Deserialize)]
 struct Case {
@@ -57,6 +57,59 @@ fn same_states_where_the_order_of_content_matters() {
     compare(&fixture("order_sensitive.json"));
 }
 
+/// The time step that advances the clock, in the cases made with `--send`.
+const TIME_STEP: &str = "+100";
+
+/// Queued events, delivered by the same rule as in `tools/enumerate_differential.py`: after the start and after
+/// each input, every due event, one at a time, earliest due first, ties in the order they were sent.
+#[derive(Default)]
+struct Queue {
+    now: u64,
+    sent: u64,
+    pending: Vec<(u64, u64, Event)>,
+}
+
+impl Queue {
+    fn apply(&mut self, effects: &[Effect]) {
+        for effect in effects {
+            match effect {
+                Effect::Send(r) => {
+                    self.pending.push((self.now + r.delay_ms, self.sent, r.event.clone()));
+                    self.sent += 1;
+                }
+                Effect::Cancel { send_id, .. } => {
+                    self.pending.retain(|(_, _, e)| e.send_id.as_deref() != Some(send_id.as_str()))
+                }
+                Effect::EndSession { .. } => self.pending.clear(),
+                _ => {}
+            }
+        }
+    }
+
+    /// Err when a step delivers more than 100 events: a loop, counted as a difference, not a crash.
+    fn deliver_due(
+        &mut self,
+        machine: &Machine,
+        mut memory: WorkingMemory,
+    ) -> Result<WorkingMemory, String> {
+        for _ in 0..100 {
+            let next = (self.pending.iter().enumerate())
+                .filter(|(_, (due, _, _))| *due <= self.now)
+                .min_by_key(|(_, (due, sent, _))| (*due, *sent))
+                .map(|(i, _)| i);
+            let Some(i) = next else { return Ok(memory) };
+            if !memory.is_running() {
+                return Ok(memory);
+            }
+            let (_, _, event) = self.pending.remove(i);
+            let step: Step = machine.step(&memory, event).unwrap();
+            self.apply(&step.effects);
+            memory = step.memory;
+        }
+        Err("more than 100 queued events in one step".into())
+    }
+}
+
 fn fixture(name: &str) -> String {
     format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
 }
@@ -72,13 +125,35 @@ fn compare(path: &str) {
                 continue;
             }
         };
-        let mut memory = machine.start(StartOptions::default()).unwrap().memory;
+        let mut queue = Queue::default();
+        let start = machine.start(StartOptions::default()).unwrap();
+        queue.apply(&start.effects);
+        let mut memory = match queue.deliver_due(&machine, start.memory) {
+            Ok(m) => m,
+            Err(e) => {
+                failures.push(format!("case {i}, start: {e}\n{}", case.xml));
+                continue;
+            }
+        };
         let mut seen = 0;
         let events = std::iter::once(None).chain(case.events.iter().map(Some));
         for (event, expected) in events.zip(&case.steps) {
-            if let Some(e) = event {
-                memory = machine.step(&memory, e.as_str()).unwrap().memory;
+            match event {
+                Some(e) if e == TIME_STEP => queue.now += 100,
+                Some(e) => {
+                    let step = machine.step(&memory, e.as_str()).unwrap();
+                    queue.apply(&step.effects);
+                    memory = step.memory;
+                }
+                None => {}
             }
+            memory = match queue.deliver_due(&machine, memory) {
+                Ok(m) => m,
+                Err(e) => {
+                    failures.push(format!("case {i}, {event:?}: {e}\n{}", case.xml));
+                    break;
+                }
+            };
             let actual = observe(&memory, &mut seen);
             if actual != *expected {
                 failures.push(format!(

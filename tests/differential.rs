@@ -87,7 +87,11 @@ impl Queue {
     }
 
     /// Err when a step delivers more than 100 events: a loop, counted as a difference, not a crash.
-    fn deliver_due(&mut self, machine: &Machine, mut memory: WorkingMemory) -> Result<WorkingMemory, String> {
+    fn deliver_due(
+        &mut self,
+        machine: &Machine,
+        mut memory: WorkingMemory,
+    ) -> Result<WorkingMemory, String> {
         for _ in 0..100 {
             let next = (self.pending.iter().enumerate())
                 .filter(|(_, (due, _, _))| *due <= self.now)

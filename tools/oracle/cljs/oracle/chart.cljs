@@ -4,10 +4,18 @@
   (:require [com.fulcrologic.statecharts :as sc]
             [com.fulcrologic.statecharts.chart :as chart]
             [com.fulcrologic.statecharts.elements :as e]
+            [com.fulcrologic.statecharts.protocols :as sp]
+            [com.fulcrologic.statecharts.util :as util]
+            [com.fulcrologic.statecharts.event-queue.manually-polled-queue :as mpq]
             [clojure.string :as str]))
 
+;; The harness clock: the manual queue reads the time only through util/now-ms.
+(def clock (atom 0))
+(alter-var-root #'util/now-ms (constantly (fn [] @clock)))
+(def time-step "+100")
+
 (def T (atom "")) (def N (atom 0)) (def X (atom 3))
-(defn reset-data! [] (reset! T "") (reset! N 0) (reset! X 3))
+(defn reset-data! [] (reset! T "") (reset! N 0) (reset! X 3) (reset! clock 0))
 
 (defn- kws [s] (mapv keyword (str/split s #" ")))
 
@@ -43,6 +51,11 @@
                             (get a "type") (assoc :type (keyword (get a "type"))))
                           (kids cs))
       "raise" (e/raise {:event (keyword (get a "event"))})
+      ;; A send's element id is its send id in this library, so ids must be unique: the class has one delayed send.
+      "send" (e/send (cond-> {:event (keyword (get a "event"))}
+                       (get a "id") (assoc :id (keyword (get a "id")))
+                       (get a "delay") (assoc :delay (js/parseInt (get a "delay")))))
+      "cancel" (e/cancel {:sendid (keyword (get a "sendid"))})
       "assign" (case (get a "location")
                  "X" (let [f (get writes (get a "expr"))]
                        (assert f (str "unknown write " (get a "expr")))
@@ -55,6 +68,15 @@
 (defn statechart [tree]
   (let [a (nth tree 1)]
     (apply chart/statechart (cond-> {} (get a "initial") (assoc :initial (keyword (get a "initial")))) (kids (nth tree 2)))))
+
+(defn take-due
+  "Takes the earliest due event of session :s off the queue, or nil. One at a time: the queue keeps the rest while
+  the session counts as busy."
+  [en]
+  (let [got (atom nil)]
+    (sp/receive-events! (::sc/event-queue en) en (fn [_ ev] (reset! got ev))
+                        {:session-id :s ::mpq/session-busy? (fn [_] (some? @got))})
+    @got))
 
 (defn observe
   "What the ports record after each step. An ended session is in no state (W3C exitInterpreter)."

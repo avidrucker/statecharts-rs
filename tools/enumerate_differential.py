@@ -36,7 +36,8 @@ The class, for the given bounds:
 - Done events (with --done-state): a transition may also be triggered by done.state.ID for any compound or
   parallel state ID of the chart, or by the prefix done.state, which matches all of them. Those transitions are
   guarded like eventless ones (cond="N < 2", adding 1 to N), so re-entering a final state cannot loop forever.
-- Sends (with --send): transition content may also be a delayed <send event="e1" id="d" delay="100ms"/>, an
+- Sends (with --send): transition content may also be a delayed <send event="e1" id="d" delay="100ms"/> (at most
+  one per chart, since Tony's library uses a send's element id as its send id and ids must be unique), an
   immediate <send event="e1"/>, or <cancel sendid="d"/> (only on unguarded transitions). An immediate send gets
   the counter guard (cond="N < 2", adding 1 to N), so a transition cannot keep sending the event that triggers it.
   Input sequences may also hold the time step "+100", which advances every engine's clock by 100 ms. After the
@@ -213,23 +214,32 @@ def transition_lists(opts):
     """Every list of 0..max_transitions options, sorted by source (stable within a source)."""
     for t in range(max_transitions + 1):
         for combo in itertools.product(opts, repeat=t):
-            if all(combo[i][0] <= combo[i + 1][0] for i in range(t - 1)):
+            # At most one delayed send per chart: Tony's library uses a send's element id as its send id.
+            if all(combo[i][0] <= combo[i + 1][0] for i in range(t - 1)) and sum(o[-1] == "delayed" for o in combo) <= 1:
                 yield combo
 
 
 def count_lists(opts):
+    """How many lists transition_lists yields: per source, a options without a delayed send and d with one."""
     sizes = {}
     for o in opts:
-        sizes[o[0]] = sizes.get(o[0], 0) + 1
+        a, d = sizes.get(o[0], (0, 0))
+        sizes[o[0]] = (a, d + 1) if o[-1] == "delayed" else (a + 1, d)
     sizes = list(sizes.values())
 
     @lru_cache(None)
-    def ways(i, left):
+    def ways(i, left, delayed_left):
         if i == len(sizes):
             return 1 if left == 0 else 0
-        return sum(sizes[i] ** k * ways(i + 1, left - k) for k in range(left + 1))
+        a, d = sizes[i]
+        total = 0
+        for k in range(left + 1):
+            total += a ** k * ways(i + 1, left - k, delayed_left)
+            if delayed_left and k:
+                total += k * d * a ** (k - 1) * ways(i + 1, left - k, 0)
+        return total
 
-    return sum(ways(0, t) for t in range(max_transitions + 1))
+    return sum(ways(0, t, 1) for t in range(max_transitions + 1))
 
 
 def trace(text):

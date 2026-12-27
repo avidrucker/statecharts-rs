@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enumerate every chart in a bounded class and record how statecharts-py runs it.
 
-Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--raise-entry-exit] [--guards] [--initial] [--shard I/N] [--count] > cases.json
+Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--raise-entry-exit] [--guards] [--initial] [--multi-target] [--shard I/N] [--count] > cases.json
 
 The class, for the given bounds:
 
@@ -30,6 +30,9 @@ The class, for the given bounds:
   attribute naming any one of its descendants, or an <initial> element whose transition targets any one of its
   descendants and writes `s.initial` to the trace; and <scxml> uses its default or an initial attribute naming
   any one state.
+- Several targets (with --multi-target): a transition may also target a pair of states that lie in different
+  regions of the same <parallel> (neither containing the other), written in either order ("a b" and "b a"),
+  since entry follows document order, not the order of the target list.
 - Inputs: every sequence of exactly LENGTH events from e1..eEVENTS. Shorter sequences are prefixes of these.
 
 States are named s1, s2, ... in document order, so each chart in the class appears exactly once.
@@ -59,6 +62,7 @@ with_entry_exit = "--raise-entry-exit" in sys.argv
 RAISED = ["r1", "r2"] if with_raise or with_entry_exit else []
 with_guards = "--guards" in sys.argv
 with_initial = "--initial" in sys.argv
+with_multi = "--multi-target" in sys.argv
 WRITES = [None, "(X + 1) % 97"] if with_guards else [None]
 ENTRY_EXIT = [(a, b) for a in (None, "r1", "r2") for b in (None, "r1", "r2")] if with_entry_exit else [(None, None)]
 RAISES = [(), ("r1",), ("r2",), ("r1", "r2")] if with_raise else [()]
@@ -138,17 +142,36 @@ def targets(states, hist):
     return [(sid, path) for sid, _, path, _ in states] + [(hid, states[p][2] + (-1,)) for hid, p, _, _ in hist]
 
 
+def target_pairs(states):
+    """Pairs of state indices in different regions of the same <parallel>, in both orders."""
+    pairs = []
+    for a, (_, _, pa, _) in enumerate(states):
+        for b, (_, _, pb, _) in enumerate(states):
+            if a == b:
+                continue
+            k = 0
+            while k < min(len(pa), len(pb)) and pa[k] == pb[k]:
+                k += 1
+            if k == len(pa) or k == len(pb):
+                continue  # one contains the other
+            parent = next((i for i, (_, _, p, _) in enumerate(states) if p == pa[:k]), None)
+            if parent is not None and states[parent][1] == "parallel":
+                pairs.append((a, b))
+    return pairs
+
+
 def options(states, hist):
     tgts = targets(states, hist)
+    target_sets = [None, *[(i,) for i in range(len(tgts))], *(target_pairs(states) if with_multi else [])]
     opts = []
     for si, (_, kind, sp, _) in enumerate(states):
         if kind == "final":
             continue
         for trigger in [*EVENTS, None, *RAISED]:
-            for ti in [None, *range(len(tgts))]:
+            for ti in target_sets:
                 types = ["external"]
-                tp = tgts[ti][1] if ti is not None else None
-                if tp is not None and len(tp) > len(sp) and tp[: len(sp)] == sp:
+                paths = [tgts[i][1] for i in ti] if ti is not None else []
+                if paths and all(len(tp) > len(sp) and tp[: len(sp)] == sp for tp in paths):
                     types.append("internal")
                 guards = [None] if trigger is None or trigger in RAISED or not with_guards else (
                     [None, *[f"In('{sid}')" for sid, _, _, _ in states], "X % 2 == 0", "X % 2 == 1"])
@@ -253,7 +276,7 @@ def render(states, hist, transitions, raises_on=None, initial=(None, {})):
             else:
                 attrs.append(f'event="{trigger}"')
             if ti is not None:
-                attrs.append(f'target="{tgts[ti][0]}"')
+                attrs.append(f'target="{" ".join(tgts[i][0] for i in ti)}"')
             if typ == "internal":
                 attrs.append('type="internal"')
             body.append(f"<transition {' '.join(attrs)}>{''.join(content)}</transition>")

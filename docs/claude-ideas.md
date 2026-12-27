@@ -27,3 +27,6 @@ if one turns out wrong or ineffective, add a new one and say so to Avi.
 6. **Make each dependent step check the one before it explicitly:** `step || exit 1`, or `set -e` on its own line
    before the steps, never inside an `&&` list, where bash ignores it. Then read the output for a traceback
    before trusting the commit. (WWG-7; idea 4's method did not work)
+7. **Keep a `final_state` field naming the top-level `<final>` that ended a session**, so callers can still tell how
+   it ended once the configuration is empty. Claude added it on 2026-12-18 without Avi's approval. Tony's engine has
+   no such field, and the goal is to match Tony's spec, so it is being removed (#51).

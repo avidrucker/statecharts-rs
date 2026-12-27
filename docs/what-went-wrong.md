@@ -89,6 +89,16 @@ To add one, copy the template at the end and give it the next number.
 - **Prevention:** idea 6 in `docs/claude-ideas.md` (not approved). Idea 4 says what should happen but not how,
   and the way it was followed did not work.
 
+## WWG-8: WWG-7 named the wrong cause (2026-12-27)
+
+- **What happened:** WWG-7 says bash ignores `set -e` inside an `&&` list. That was stated without a test.
+- **Effect:** the cause was recorded wrongly, and idea 6 offers `set -e` on its own line as an alternative.
+- **How it was caught:** a red-green check while Avi reviewed the ideas (avidrucker/cross-repo-experiments#10). In a plain
+  `bash`, the same command shape stopped the commit. In Claude's Bash tool shell, `set -e` stopped nothing, even on its
+  own line, while `false || exit 1` did stop it.
+- **Fix:** the corrected cause is recorded here and on cross-repo-experiments issue 10.
+- **Prevention:** none proposed here. The rules review in cross-repo-experiments issue 10 decides it.
+
 ## Template
 
 ```

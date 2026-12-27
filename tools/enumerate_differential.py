@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enumerate every chart in a bounded class and record how statecharts-py runs it.
 
-Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--raise-entry-exit] [--guards] [--initial] [--multi-target] [--shard I/N] [--count] > cases.json
+Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--raise-entry-exit] [--guards] [--initial] [--multi-target] [--done-state] [--shard I/N] [--count] > cases.json
 
 The class, for the given bounds:
 
@@ -33,6 +33,9 @@ The class, for the given bounds:
 - Several targets (with --multi-target): a transition may also target a pair of states that lie in different
   regions of the same <parallel> (neither containing the other), written in either order ("a b" and "b a"),
   since entry follows document order, not the order of the target list.
+- Done events (with --done-state): a transition may also be triggered by done.state.ID for any compound or
+  parallel state ID of the chart, or by the prefix done.state, which matches all of them. Those transitions are
+  guarded like eventless ones (cond="N < 2", adding 1 to N), so re-entering a final state cannot loop forever.
 - Inputs: every sequence of exactly LENGTH events from e1..eEVENTS. Shorter sequences are prefixes of these.
 
 States are named s1, s2, ... in document order, so each chart in the class appears exactly once.
@@ -63,6 +66,7 @@ RAISED = ["r1", "r2"] if with_raise or with_entry_exit else []
 with_guards = "--guards" in sys.argv
 with_initial = "--initial" in sys.argv
 with_multi = "--multi-target" in sys.argv
+with_done = "--done-state" in sys.argv
 WRITES = [None, "(X + 1) % 97"] if with_guards else [None]
 ENTRY_EXIT = [(a, b) for a in (None, "r1", "r2") for b in (None, "r1", "r2")] if with_entry_exit else [(None, None)]
 RAISES = [(), ("r1",), ("r2",), ("r1", "r2")] if with_raise else [()]
@@ -160,6 +164,18 @@ def target_pairs(states):
     return pairs
 
 
+def done_triggers(states):
+    """done.state.ID for every compound or parallel state, and the prefix done.state (with --done-state)."""
+    if not with_done:
+        return []
+    return [f"done.state.{sid}" for sid, kind, _, node in states if kind == "parallel" or (kind == "state" and node[1])] + ["done.state"]
+
+
+def counted(trigger):
+    """Triggers that get the counter guard: eventless, raised events, and done events."""
+    return trigger is None or trigger in RAISED or trigger.startswith("done.state")
+
+
 def options(states, hist):
     tgts = targets(states, hist)
     target_sets = [None, *[(i,) for i in range(len(tgts))], *(target_pairs(states) if with_multi else [])]
@@ -167,13 +183,13 @@ def options(states, hist):
     for si, (_, kind, sp, _) in enumerate(states):
         if kind == "final":
             continue
-        for trigger in [*EVENTS, None, *RAISED]:
+        for trigger in [*EVENTS, None, *RAISED, *done_triggers(states)]:
             for ti in target_sets:
                 types = ["external"]
                 paths = [tgts[i][1] for i in ti] if ti is not None else []
                 if paths and all(len(tp) > len(sp) and tp[: len(sp)] == sp for tp in paths):
                     types.append("internal")
-                guards = [None] if trigger is None or trigger in RAISED or not with_guards else (
+                guards = [None] if counted(trigger) or not with_guards else (
                     [None, *[f"In('{sid}')" for sid, _, _, _ in states], "X % 2 == 0", "X % 2 == 1"])
                 for typ in types:
                     for raises in RAISES:
@@ -267,7 +283,7 @@ def render(states, hist, transitions, raises_on=None, initial=(None, {})):
             content += [f'<raise event="{r}"/>' for r in raises]
             if guard:
                 attrs.append(f'cond="{guard}"')
-            if trigger in RAISED:
+            if trigger is not None and counted(trigger):
                 attrs.append(f'event="{trigger}" cond="N &lt; 2"')
                 content.append('<assign location="N" expr="N + 1"/>')
             elif trigger is None:

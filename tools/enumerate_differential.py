@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enumerate every chart in a bounded class and record how statecharts-py runs it.
 
-Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--raise-entry-exit] [--guards] [--initial] [--multi-target] [--done-state] [--shard I/N] [--count] > cases.json
+Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--raise-entry-exit] [--guards] [--initial] [--multi-target] [--done-state] [--send] [--shard I/N] [--count] > cases.json
 
 The class, for the given bounds:
 
@@ -36,6 +36,12 @@ The class, for the given bounds:
 - Done events (with --done-state): a transition may also be triggered by done.state.ID for any compound or
   parallel state ID of the chart, or by the prefix done.state, which matches all of them. Those transitions are
   guarded like eventless ones (cond="N < 2", adding 1 to N), so re-entering a final state cannot loop forever.
+- Sends (with --send): transition content may also be a delayed <send event="e1" id="d" delay="100ms"/>, an
+  immediate <send event="e1"/>, or <cancel sendid="d"/> (only on unguarded transitions). An immediate send gets
+  the counter guard (cond="N < 2", adding 1 to N), so a transition cannot keep sending the event that triggers it.
+  Input sequences may also hold the time step "+100", which advances every engine's clock by 100 ms. After the
+  start and after each input, every queued event that is due is delivered, one at a time, earliest due first
+  (ties in the order sent), before the step is recorded.
 - Inputs: every sequence of exactly LENGTH events from e1..eEVENTS. Shorter sequences are prefixes of these.
 
 States are named s1, s2, ... in document order, so each chart in the class appears exactly once.
@@ -67,6 +73,9 @@ with_guards = "--guards" in sys.argv
 with_initial = "--initial" in sys.argv
 with_multi = "--multi-target" in sys.argv
 with_done = "--done-state" in sys.argv
+with_send = "--send" in sys.argv
+SENDS = [None, "delayed", "immediate", "cancel"] if with_send else [None]
+TIME_STEP = "+100"
 WRITES = [None, "(X + 1) % 97"] if with_guards else [None]
 ENTRY_EXIT = [(a, b) for a in (None, "r1", "r2") for b in (None, "r1", "r2")] if with_entry_exit else [(None, None)]
 RAISES = [(), ("r1",), ("r2",), ("r1", "r2")] if with_raise else [()]
@@ -195,7 +204,8 @@ def options(states, hist):
                     for raises in RAISES:
                         for guard in guards:
                             for write in WRITES:
-                                opts.append((si, trigger, ti, typ, raises, guard, write))
+                                for send in (SENDS if guard is None else [None]):
+                                    opts.append((si, trigger, ti, typ, raises, guard, write, send))
     return opts
 
 
@@ -276,11 +286,20 @@ def render(states, hist, transitions, raises_on=None, initial=(None, {})):
             body.append(f'<history id="{hid}" type="{typ}"><transition target="{states[d][0]}">'
                         f"{trace(hid + '.default')}</transition></history>")
         body += [element(c) for c in node[1]]
-        for k, (_, trigger, ti, typ, raises, guard, write) in enumerate(by_source.get(i, [])):
+        for k, (_, trigger, ti, typ, raises, guard, write, send) in enumerate(by_source.get(i, [])):
             attrs, content = [], [trace(f"{sid}.t{k}")]
             if write:
                 content.append(f'<assign location="X" expr="{write}"/>')
             content += [f'<raise event="{r}"/>' for r in raises]
+            if send == "delayed":
+                content.append('<send event="e1" id="d" delay="100ms"/>')
+            elif send == "immediate":
+                content.append('<send event="e1"/>')
+            elif send == "cancel":
+                content.append('<cancel sendid="d"/>')
+            if send == "immediate" and trigger is not None and not counted(trigger):
+                attrs.append('cond="N &lt; 2"')
+                content.append('<assign location="N" expr="N + 1"/>')
             if guard:
                 attrs.append(f'cond="{guard}"')
             if trigger is not None and counted(trigger):
@@ -323,7 +342,7 @@ def charts():
 
 
 def main():
-    sequences = [list(s) for s in itertools.product(EVENTS, repeat=length)]
+    sequences = [list(s) for s in itertools.product([*EVENTS, *([TIME_STEP] if with_send else [])], repeat=length)]
     if "--count" in sys.argv:
         n = sum(count_lists(options(states, hist)) * len(ENTRY_EXIT) ** len(states)
                 * sum(1 for _ in initial_choices(states))
@@ -331,7 +350,7 @@ def main():
         print(f"{n} charts, {n * len(sequences)} cases ({len(sequences)} event sequences each)")
         return
     sys.path.insert(0, str(Path(repo) / "src"))
-    from statecharts import initialize, make_chart, make_env, process_event
+    from statecharts import ManualClock, MemoryEventQueue, initialize, make_chart, make_env, process_event
     from statecharts.ecma import EcmaExecutionModel
     from statecharts.scxml import load_string
 
@@ -347,12 +366,30 @@ def main():
             continue
         chart = make_chart(load_string(xml)[0])
         for events in sequences:
-            env = make_env(chart, execution_model=EcmaExecutionModel())
-            wm = initialize(env)
+            clock = ManualClock(0.0)
+            queue = MemoryEventQueue(clock=clock)
+            env = make_env(chart, execution_model=EcmaExecutionModel(), event_queue=queue)
+
+            def deliver_due(wm):
+                """Deliver every due queued event, one at a time, earliest due first (ties in the order sent)."""
+                for _ in range(1000):
+                    due = [e for e in queue._pending if e[0] <= clock.now()]
+                    if not due or not wm.running:
+                        return wm
+                    first_due = min(due, key=lambda e: (e[0], e[1]))
+                    queue._pending.remove(first_due)
+                    wm = process_event(env, wm, first_due[2])
+                raise RuntimeError("more than 1000 queued events in one step")
+
+            wm = deliver_due(initialize(env))
             step, seen = snapshot(wm, 0)
             steps = [step]
             for e in events:
-                wm = process_event(env, wm, e)
+                if e == TIME_STEP:
+                    clock.advance(0.1)
+                else:
+                    wm = process_event(env, wm, e)
+                wm = deliver_due(wm)
                 step, seen = snapshot(wm, seen)
                 steps.append(step)
             out.write(("" if first else ",") + json.dumps({"xml": xml, "events": events, "steps": steps},

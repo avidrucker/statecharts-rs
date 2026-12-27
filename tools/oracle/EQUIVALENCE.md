@@ -60,14 +60,16 @@ translates one condition per transition.) With `--initial`, each compound `<stat
 an `initial` attribute naming any one descendant, or an `<initial>` element whose transition targets any one
 descendant (and writes `s.initial` to the trace), and `<scxml>` uses its default or an `initial` attribute naming
 any one state. With `--multi-target`, a transition may also target a pair of states in different regions of the
-same `<parallel>` (neither containing the other), in either order. A run that passes proves, for that class:
+same `<parallel>` (neither containing the other), in either order. With `--done-state`, a transition may also be
+triggered by `done.state.ID` for any compound or parallel state, or by the prefix `done.state`; those transitions
+keep the counter guard, so re-entering a final state cannot loop. A run that passes proves, for that class:
 
 > For every chart in the class and every sequence of LENGTH events, the engines agree on every step.
 
 Every gap below, and every element under "What is not compared", has its own issue; the list and the order to
 work them are in issue #29. It does not yet include guards that combine conditions or that test anything other
 than `In()`, the parity of X and the counter,
-transitions to more than two states, or `done.state` events. Those are only sampled by the random class. Adding one
+or transitions to more than two states. Those are only sampled by the random class. Adding one
 to the enumerator multiplies the class's size.
 
 Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, about 86 cases a second):
@@ -103,6 +105,11 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 | 3 2 2 3 `--multi-target` | 11,784 | 94,272 | about 25 min (estimate); 175 to 294 s a shard with 8 shards in CI |
 | 5 1 2 1 `--multi-target` | 747,977 | 747,977 | about 3.5 h (estimate); 1,649 to 3,226 s a shard with 8 shards in CI, with nbb's heap raised to 12 GB |
 
+| 2 2 2 3 `--done-state` | 1,648 | 13,184 | 263 s (done events never fire: see below) |
+| 3 1 2 2 `--done-state` | 17,170 | 17,170 | 371 s |
+| 3 2 2 3 `--done-state` | 26,681 | 213,448 | 325 to 500 s a shard with 8 shards in CI |
+| 5 1 2 1 `--done-state` | 2,465,878 | 2,465,878 | shard 0/64 (38,530 cases): 922 s; the whole class not run yet (issue #21) |
+
 **Smallest bounds that test history.** Deep and shallow history differ only when the history's parent has a
 grandchild, so at least 3 states. History changes anything only when the active states are not the defaults at
 the time it records, so at least 2 transitions (one to move away from the defaults, one to leave and re-enter).
@@ -115,6 +122,14 @@ second target is not its region's default: a region with at least two states, at
 example a parallel over `s2` and `s3`, where `s3` holds `s4` and `s5`, and the target is `s2 s5`). With 3
 states, "only the first target entered" agrees on all 5,343 cases of 3 1 2 2 `--multi-target`, in every
 engine; with 5 (5 1 1 1), 246 cases differ.
+
+**Smallest bounds that test done events.** A `done.state` event is raised only when a final state is entered,
+and a final state cannot be a state's first child, so a compound state that can finish needs at least 3 states.
+With 2 states, no done-triggered transition fires in any of the 13,184 cases of 2 2 2 3 `--done-state`; with 3,
+72 of the 17,170 cases of 3 1 2 2 fire one (36 by `done.state.ID`, 36 by the prefix). A parallel's done event
+raised when its first region finishes, instead of its last, shows only with a region that finishes and one that
+does not: at least 5 states and 2 transitions (5 1 2 1). The full class, 2,465,878 cases, is not run yet: Avi
+deferred it as too expensive for now (issue #21); shard 0/64 is checked below.
 
 **Smallest bounds that test the order of raised events.** Two raised events are handled in the order they were
 raised only if both have a transition, and something raised them both: at least 3 transitions. With 2
@@ -141,6 +156,10 @@ transitions, handling them newest first still agrees on all 20,004 cases of 2 1 
 | 2026-12-25 | 3 1 1 2 `--initial` | 4,329 | statecharts-py `main`, this crate (#19 branch), fork `main` (one machine) | all agree |
 | 2026-12-25 | 3 1 2 2 `--initial` | 78,221 | statecharts-py bed0ce7, this crate e65f1d7, fork 3958ac6 (CI run 51808330651, 8 shards) | all agree |
 | 2026-12-25 | 3 2 1 2 `--initial` | 25,628 | statecharts-py bed0ce7, this crate e65f1d7, fork 3958ac6 (CI run 51808339116, 8 shards) | all agree |
+| 2026-12-27 | 2 2 2 3 `--done-state` | 13,184 | statecharts-py bed0ce7, this crate (issue 21 branch), fork 3958ac6 (one machine) | all agree (no done event fires) |
+| 2026-12-27 | 3 1 2 2 `--done-state` | 17,170 | statecharts-py bed0ce7, this crate (issue 21 branch), fork 3958ac6 (one machine) | all agree |
+| 2026-12-27 | 5 1 2 1 `--done-state`, shard 0/64 | 38,530 | statecharts-py bed0ce7, this crate (issue 21 branch), fork 3958ac6 (one machine) | all agree |
+| 2026-12-27 | 3 2 2 3 `--done-state` | 213,448 | statecharts-py `main`, this crate a10885d, fork 65c2f1d (CI run 52123659713, 8 shards) | all agree |
 | 2026-12-26 | 3 1 2 2 `--multi-target` | 5,343 | statecharts-py `main`, this crate (issue 20 branch), fork `main` (one machine) | all agree |
 | 2026-12-26 | 5 1 1 1 `--multi-target` | 14,761 | statecharts-py `main`, this crate (issue 20 branch), fork `main` (one machine) | all agree |
 | 2026-12-26 | 3 2 2 3 `--multi-target` | 94,272 | statecharts-py bed0ce7, this crate 6d528d5, fork 3958ac6 (CI run 51874817725, 8 shards) | all agree |
@@ -221,6 +240,17 @@ above):
 | Clojure sync: only the first target entered (`compute-entry-set!`: the first of the targets and of the effective targets) | 246 |
 | Clojure async only: the same | 246 in each async flavor |
 | Rust: the same (`enter_states`, `src/machine.rs`) | 246 |
+
+Done events, with shard 0/64 of 5 1 2 1 `--done-state` (38,530 cases; 0 differ unplanted):
+
+| Planted bug | Cases that differ |
+|---|---|
+| Clojure sync: a parallel's done event raised when any region finishes (`every?` to `some`, `enter-states!`) | 16 |
+| Clojure async only: the same | 16 in each async flavor |
+| Rust: the same (`in_final_state`, `children.all` to `children.any`, `src/machine.rs`) | 16 |
+
+The async check compares the async engine with the sync one, so a bug planted in both shows no difference there:
+plant it in the async engine alone.
 
 When planting a bug in Rust by hand, restore the file so that its timestamp is newer than the planted build
 (write it, or `touch` it). Restored with its old timestamp, cargo keeps the planted build: on 2026-12-25 that made

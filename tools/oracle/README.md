@@ -7,11 +7,12 @@ the same order of entries, exits and transition actions after every event.
 Needs Python 3.10+, Rust, and Node 18+. The Clojure library runs on
 [nbb](https://github.com/babashka/nbb) (pinned in `package.json`), so no JVM or Maven is needed.
 
-    tools/oracle/crosscheck.sh ../statecharts-py ../statecharts 1000 101
-    tools/oracle/crosscheck.sh ../statecharts-py ../statecharts 1000 202 --order-sensitive
+    make oracle-deps
+    make crosscheck PY=../statecharts-py CLJ=../statecharts COUNT=1000 SEED=101
+    make crosscheck-order-sensitive PY=../statecharts-py CLJ=../statecharts COUNT=1000 SEED=202
 
-The arguments are a statecharts-py checkout, a fulcrologic/statecharts checkout, how many
-charts, and a seed. The same count and seed give the same charts. With `--order-sensitive`,
+Every command lives in the repo's `Makefile` (`make help`); the targets call `crosscheck.sh`. PY is a
+statecharts-py checkout, CLJ a fulcrologic/statecharts checkout, COUNT how many charts, and SEED a seed. The same count and seed give the same charts. With `--order-sensitive`,
 transitions also raise events and make writes that do not commute, and guards read them, so a
 wrong order of actions changes the states that are reached.
 
@@ -22,9 +23,10 @@ use; it runs the plain and the order-sensitive charts in parallel, and keeps `ca
 
 To check every chart in a bounded class instead of random ones:
 
-    tools/oracle/crosscheck.sh ../statecharts-py ../statecharts --exhaustive 3 2 2 3 [I/N]
+    make exhaustive PY=../statecharts-py CLJ=../statecharts BOUNDS="3 2 2 3" [SHARD=I/N] [FEATURES="--send ..."]
+    make exhaustive-count PY=../statecharts-py BOUNDS="3 2 2 3" [FEATURES=...]
 
-(at most 3 states, 2 events, 2 transitions; every sequence of 3 events; optionally shard I of N). In CI:
+(at most 3 states, 2 events, 2 transitions; every sequence of 3 events; optionally shard I of N, from 0). In CI:
 Actions > exhaustive cross-check. What is compared, what the classes contain and leave out, and what a passing
 run proves: [EQUIVALENCE.md](EQUIVALENCE.md).
 
@@ -32,7 +34,7 @@ Regression cases (`regressions/cases.json`): fixed charts for bugs found here, e
 the steps statecharts-py records for them. CI (`oracle-regressions` in `.github/workflows/ci.yml`) replays them
 on every PR:
 
-    tools/oracle/crosscheck.sh - ../statecharts --cases "$PWD/tools/oracle/regressions/cases.json"
+    make oracle-regressions CLJ=../statecharts
 
 To add one: add the chart to `regressions/record.py`, run `regressions/record.py ../statecharts-py >
 regressions/cases.json`, and show it fail on the code with the bug and pass on the fix.

@@ -29,29 +29,21 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
       - run: rustup default stable
-      - run: cargo fmt --check
-      - run: python3 tools/check_test_headers.py tests src # TESTING.md
-      - run: cargo clippy --all-targets --locked
-      - run: cargo clippy --all-targets --locked --no-default-features
-      - run: cargo test --locked
-      - run: cargo test --locked --no-default-features
-      - run: cargo clippy --all-targets --locked --all-features
-      - run: cargo test --locked --all-features
-      - run: cargo check --locked --no-default-features --features sqlite
-      - run: cargo check --locked --no-default-features --features postgres
-      - run: cargo doc --no-deps --locked --all-features
-        env:
-          RUSTDOCFLAGS: -D warnings
+      # Every command is a target in the Makefile (`make help`).
+      - run: make fmt-check
+      - run: make test-headers
+      - run: make clippy
+      - run: make test
+      - run: make check-features
+      - run: make doc
 
   # Keep `rust-version` in Cargo.toml honest.
   msrv:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
-          rustup toolchain install "$version" --profile minimal
-          cargo "+$version" check --locked --all-features
+      - run: rustup toolchain install "$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" --profile minimal
+      - run: make msrv
 
   # Fixed charts for bugs found in the cross-check harness or the engines (tools/oracle/regressions):
   # replayed in this crate and in the Clojure library, sync and async. Pinned to a fork commit so a PR here
@@ -76,9 +68,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: pnpm install --frozen-lockfile
-        working-directory: tools/oracle
+      - run: make oracle-deps
       - name: Replay the regression cases
         env:
           WORK: ${{ runner.temp }}/work
-        run: tools/oracle/crosscheck.sh - _clj --cases "$PWD/tools/oracle/regressions/cases.json"
+        run: make oracle-regressions CLJ=_clj

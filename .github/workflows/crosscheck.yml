@@ -61,17 +61,14 @@ jobs:
         with:
           node-version: 22
       - name: Install nbb
-        run: pnpm install --frozen-lockfile
-        working-directory: tools/oracle
+        run: make oracle-deps
       - name: Cross-check
         env:
           WORK: ${{ runner.temp }}/work
           COUNT: ${{ inputs.count }}
           SEED: ${{ inputs.seed }}
           MODE: ${{ matrix.mode }}
-        run: |
-          flag=""; [ "$MODE" = order-sensitive ] && flag=--order-sensitive
-          tools/oracle/crosscheck.sh _py _clj "$COUNT" "$SEED" $flag
+        run: make $([ "$MODE" = order-sensitive ] && echo crosscheck-order-sensitive || echo crosscheck) PY=_py CLJ=_clj
       - name: Keep the differences
         if: failure()
         uses: actions/upload-artifact@v4

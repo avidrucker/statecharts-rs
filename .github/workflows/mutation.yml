@@ -31,7 +31,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo install cargo-mutants --version 27.1.0 --locked
       - name: Plant bugs
-        run: tools/mutants.sh --shard ${{ matrix.shard }}/8 || [ $? = 3 ]  # 3: survivors not in the baseline
+        run: make mutants-report SHARD=${{ matrix.shard }}/8  # survivors not in the baseline still pass (exit 3)
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:

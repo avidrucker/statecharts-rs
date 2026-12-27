@@ -102,13 +102,12 @@ jobs:
         with:
           node-version: 22
       - name: Install nbb
-        run: pnpm install --frozen-lockfile
-        working-directory: tools/oracle
+        run: make oracle-deps
       - name: Cross-check every chart in the shard
         env:
           WORK: ${{ runner.temp }}/work
           SHARD: ${{ matrix.shard }}
-        run: tools/oracle/crosscheck.sh _py _clj --exhaustive $BOUNDS "$SHARD/8" $FEATURES
+        run: make exhaustive PY=_py CLJ=_clj SHARD="$SHARD/8"
       - name: Keep the differences
         if: failure()
         uses: actions/upload-artifact@v4
@@ -136,12 +135,4 @@ jobs:
         with:
           python-version: "3.12"
       - name: State the result
-        run: |
-          set -- $BOUNDS
-          features=$(echo $FEATURES)
-          size=$(python3 tools/enumerate_differential.py _py $BOUNDS $FEATURES --count)
-          py=$(git -C _py rev-parse --short HEAD)
-          clj=$(git -C _clj rev-parse --short HEAD)
-          msg="All 8 shards passed. For every chart with at most $1 states, $2 events and $3 transitions, features: ${features:-none} (the class in tools/enumerate_differential.py), and every sequence of $4 events: statecharts-py $py, this crate ${GITHUB_SHA::7} and ${{ inputs.clj_repo }} $clj (sync and async) agree on every step. $size."
-          echo "$msg"
-          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+        run: make exhaustive-summary PY=_py CLJ=_clj CLJ_REPO=${{ inputs.clj_repo }}

@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::data::Data;
 
@@ -39,8 +38,6 @@ pub struct WorkingMemory {
     pub(crate) invocations: BTreeMap<String, Invocation>,
     #[serde(default)]
     pub(crate) next_id: u64,
-    #[serde(default, skip_serializing_if = "Value::is_null")]
-    pub(crate) output: Value,
 }
 
 /// How to find a child's chart again after a restart.
@@ -96,11 +93,6 @@ impl WorkingMemory {
     /// The data model.
     pub fn data(&self) -> &Data {
         &self.data
-    }
-
-    /// The final state's `done_data`, or null.
-    pub fn output(&self) -> &Value {
-        &self.output
     }
 
     /// The memory of a live child chart.

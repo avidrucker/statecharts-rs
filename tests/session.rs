@@ -855,17 +855,16 @@ fn machines_can_be_shared_between_threads() {
 // ---- Ending ----------------------------------------------------------------
 
 /// Rule: W3C SCXML Appendix D exitInterpreter. Ending MUST run the onexit of the final state,
-///   leave every state, cancel pending sends, and report the done data; later events are
-///   ignored.
+///   leave every state, and cancel pending sends; later events are ignored.
 /// Given: a sends never after 1 s; end goes to final end (done_data {code: 7}, onexit logs
 ///   "bye").
 /// When: end is sent, and then ignored.
-/// Then: not running, the configuration is empty, the output is {code: 7},
+/// Then: not running, the configuration is empty,
 ///   the log is ["bye"], nothing is due; ignored gives no error.
 /// Kind: standard
 /// Catches: an ending that skips onexit, keeps states or timers, or fails on later events.
 #[test]
-fn ending_runs_exit_content_and_reports_output() {
+fn ending_runs_exit_content_and_leaves_every_state() {
     let chart = statechart()
         .child(state("a").on_entry(send("never").delay(SECOND)).transition(on("end").target("end")))
         .child(final_state("end").done_data(json!({"code": 7})).on_exit(note("bye")))
@@ -874,7 +873,6 @@ fn ending_runs_exit_content_and_reports_output() {
     let (mut s, log) = logged(chart, &ManualClock::new());
     s.send("end").unwrap();
     assert!(!s.is_running() && s.configuration().is_empty());
-    assert_eq!(s.memory().output(), &json!({"code": 7}));
     assert_eq!(*log.borrow(), ["bye"]);
     assert_eq!(s.next_due(), None);
     s.send("ignored").unwrap();

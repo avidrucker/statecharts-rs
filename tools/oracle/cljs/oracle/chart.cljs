@@ -14,8 +14,14 @@
 (alter-var-root #'util/now-ms (constantly (fn [] @clock)))
 (def time-step "+100")
 
+;; Child charts of <invoke> content, by key: Tony's invoke takes a registered chart as :src, not inline content, so
+;; each harness registers these next to the chart.
+(def children (atom {}))
+
+(declare statechart)
+
 (def T (atom "")) (def N (atom 0)) (def X (atom 3))
-(defn reset-data! [] (reset! T "") (reset! N 0) (reset! X 3) (reset! clock 0))
+(defn reset-data! [] (reset! T "") (reset! N 0) (reset! X 3) (reset! clock 0) (reset! children {}))
 
 (defn- kws [s] (mapv keyword (str/split s #" ")))
 
@@ -54,8 +60,13 @@
       ;; A send's element id is its send id in this library, so ids must be unique: the class has one delayed send.
       "send" (e/send (cond-> {:event (keyword (get a "event"))}
                        (get a "id") (assoc :id (keyword (get a "id")))
+                       (= "#_parent" (get a "target")) (assoc :target :_parent)
                        (get a "delay") (assoc :delay (js/parseInt (get a "delay")))))
       "cancel" (e/cancel {:sendid (keyword (get a "sendid"))})
+      "invoke" (let [scxml (->> cs (filter #(= "content" (first %))) first (#(nth % 2)) (filter #(= "scxml" (first %))) first)
+                     k (keyword (str "child-" (hash scxml)))]
+                 (swap! children assoc k (statechart scxml))
+                 (e/invoke {:id id :type :statechart :src k}))
       "assign" (case (get a "location")
                  "X" (let [f (get writes (get a "expr"))]
                        (assert f (str "unknown write " (get a "expr")))

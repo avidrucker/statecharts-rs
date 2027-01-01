@@ -12,7 +12,8 @@
 (doseq [[i {:strs [tree events steps]}] (map-indexed vector cases)]
   (oc/reset-data!) (reset! log/errors [])
   (try
-    (let [en (simple/strict-env) _ (simple/register! en :c (oc/statechart tree)) pr (::sc/processor en)]
+    (let [en (simple/strict-env) _ (simple/register! en :c (oc/statechart tree))
+          _ (doseq [[k c] @oc/children] (simple/register! en k c)) pr (::sc/processor en)]
       (loop [evs (cons nil events) exp steps wm nil]
         (when (seq evs)
           (let [ev (first evs)

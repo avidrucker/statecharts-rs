@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enumerate every chart in a bounded class and record how statecharts-py runs it.
 
-Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--raise-entry-exit] [--guards] [--initial] [--multi-target] [--done-state] [--send] [--shard I/N] [--count] > cases.json
+Usage: enumerate_differential.py PATH_TO_STATECHARTS_PY STATES EVENTS TRANSITIONS LENGTH [--history] [--raise] [--raise-entry-exit] [--guards] [--initial] [--multi-target] [--done-state] [--send] [--invoke] [--shard I/N] [--count] > cases.json
 
 The class, for the given bounds:
 
@@ -43,6 +43,11 @@ The class, for the given bounds:
   Input sequences may also hold the time step "+100", which advances every engine's clock by 100 ms. After the
   start and after each input, every queued event that is due is delivered, one at a time, earliest due first
   (ties in the order sent), before the step is recorded.
+- Invocations (with --invoke): at most one non-final state per chart holds <invoke id="c"> with an inline child
+  chart, one of two: "done" (only a <final>, so it ends at once and its parent gets done.invoke.c) or "ping" (on
+  entry it sends e1 to #_parent with a 100 ms delay, then stays). A transition may also be triggered by
+  done.invoke.c or the prefix done.invoke, with the counter guard of done events. Inputs then include the
+  time step "+100", with the delivery rule of --send.
 - Inputs: every sequence of exactly LENGTH events from e1..eEVENTS. Shorter sequences are prefixes of these.
 
 States are named s1, s2, ... in document order, so each chart in the class appears exactly once.
@@ -75,6 +80,12 @@ with_initial = "--initial" in sys.argv
 with_multi = "--multi-target" in sys.argv
 with_done = "--done-state" in sys.argv
 with_send = "--send" in sys.argv
+with_invoke = "--invoke" in sys.argv
+CHILD = 'xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript"'
+INVOKE_CHILDREN = {
+    "done": f'<scxml {CHILD}><final id="cf"/></scxml>',
+    "ping": f'<scxml {CHILD}><state id="cw"><onentry><send event="e1" target="#_parent" delay="100ms"/></onentry></state></scxml>',
+}
 SENDS = [None, "delayed", "immediate", "cancel"] if with_send else [None]
 TIME_STEP = "+100"
 WRITES = [None, "(X + 1) % 97"] if with_guards else [None]
@@ -181,9 +192,14 @@ def done_triggers(states):
     return [f"done.state.{sid}" for sid, kind, _, node in states if kind == "parallel" or (kind == "state" and node[1])] + ["done.state"]
 
 
+def invoke_triggers():
+    """done.invoke.c and the prefix done.invoke (with --invoke)."""
+    return ["done.invoke.c", "done.invoke"] if with_invoke else []
+
+
 def counted(trigger):
     """Triggers that get the counter guard: eventless, raised events, and done events."""
-    return trigger is None or trigger in RAISED or trigger.startswith("done.state")
+    return trigger is None or trigger in RAISED or trigger.startswith(("done.state", "done.invoke"))
 
 
 def options(states, hist):
@@ -193,7 +209,7 @@ def options(states, hist):
     for si, (_, kind, sp, _) in enumerate(states):
         if kind == "final":
             continue
-        for trigger in [*EVENTS, None, *RAISED, *done_triggers(states)]:
+        for trigger in [*EVENTS, None, *RAISED, *done_triggers(states), *invoke_triggers()]:
             for ti in target_sets:
                 types = ["external"]
                 paths = [tgts[i][1] for i in ti] if ti is not None else []
@@ -267,12 +283,22 @@ def initial_choices(states):
             yield r, dict(zip(compounds, picked))
 
 
+def invoke_choices(states):
+    """None, or (state index, child) for every non-final state and each child in INVOKE_CHILDREN (with --invoke)."""
+    yield None
+    if with_invoke:
+        for i, (_, kind, _, _) in enumerate(states):
+            if kind != "final":
+                for child in INVOKE_CHILDREN:
+                    yield i, child
+
+
 def entry_exit_choices(states):
     """Every choice of (raised on entry, raised on exit) for each state."""
     return itertools.product(ENTRY_EXIT, repeat=len(states))
 
 
-def render(states, hist, transitions, raises_on=None, initial=(None, {})):
+def render(states, hist, transitions, raises_on=None, initial=(None, {}), invoke=None):
     root_initial, initials = initial
     tgts = targets(states, hist)
     history_of = {p: (hid, typ, d) for hid, p, typ, d in hist}
@@ -295,6 +321,8 @@ def render(states, hist, transitions, raises_on=None, initial=(None, {})):
             hid, typ, d = history_of[i]
             body.append(f'<history id="{hid}" type="{typ}"><transition target="{states[d][0]}">'
                         f"{trace(hid + '.default')}</transition></history>")
+        if invoke and invoke[0] == i:
+            body.append(f'<invoke id="c"><content>{INVOKE_CHILDREN[invoke[1]]}</content></invoke>')
         body += [element(c) for c in node[1]]
         for k, (_, trigger, ti, typ, raises, guard, write, send) in enumerate(by_source.get(i, [])):
             attrs, content = [], [trace(f"{sid}.t{k}")]
@@ -347,15 +375,16 @@ def charts():
         for hist in histories(states):
             for initial in initial_choices(states):
                 for raises_on in entry_exit_choices(states):
-                    for transitions in transition_lists(options(states, hist)):
-                        yield render(states, hist, transitions, raises_on, initial)
+                    for invoke in invoke_choices(states):
+                        for transitions in transition_lists(options(states, hist)):
+                            yield render(states, hist, transitions, raises_on, initial, invoke)
 
 
 def main():
-    sequences = [list(s) for s in itertools.product([*EVENTS, *([TIME_STEP] if with_send else [])], repeat=length)]
+    sequences = [list(s) for s in itertools.product([*EVENTS, *([TIME_STEP] if with_send or with_invoke else [])], repeat=length)]
     if "--count" in sys.argv:
         n = sum(count_lists(options(states, hist)) * len(ENTRY_EXIT) ** len(states)
-                * sum(1 for _ in initial_choices(states))
+                * sum(1 for _ in initial_choices(states)) * sum(1 for _ in invoke_choices(states))
                 for states in map(numbered, structures()) for hist in histories(states))
         print(f"{n} charts, {n * len(sequences)} cases ({len(sequences)} event sequences each)")
         return

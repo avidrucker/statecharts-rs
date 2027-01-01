@@ -24,7 +24,8 @@
 
 (defn- drive [mk reg how tree events]
   (oc/reset-data!)
-  (let [en (mk) _ (reg en :c (wrap (oc/statechart tree) how)) pr (::sc/processor en)]
+  (let [en (mk) _ (reg en :c (wrap (oc/statechart tree) how))
+        _ (doseq [[k c] @oc/children] (reg en k (wrap c how))) pr (::sc/processor en)]
     ;; A case that throws or loops is recorded as a difference, never left unhandled.
     (p/catch
      (reduce (fn [a ev]

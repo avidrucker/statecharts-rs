@@ -319,7 +319,7 @@ Invoke, with the 24,320 cases of 2 1 2 2 `--invoke` (0 differ unplanted):
 | Clojure async only: the same | 376 in each async flavor |
 | Rust: the same (`cancel_invocations` removed from the exit loop of a microstep, `src/machine.rs`) | 2,401 |
 
-Rust's count differs from Tony's. Why is not known yet; both show that the planted bug is caught.
+Rust's count differs from Tony's. Why is not known yet (concern issue 57: the plant may do more in Rust than skip the cancel); both show that the planted bug is caught.
 
 When planting a bug in Rust by hand, restore the file so that its timestamp is newer than the planted build
 (write it, or `touch` it). Restored with its old timestamp, cargo keeps the planted build: on 2026-12-25 that made

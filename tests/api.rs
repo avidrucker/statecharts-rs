@@ -320,25 +320,45 @@ fn an_event_needs_a_name_and_an_internal_one_cannot_wait() {
     assert!(s.in_state("b"), "without a delay it is fine");
 }
 
-/// Rule: W3C SCXML 5.5, Appendix D; src/memory.rs, output: the session's output MUST be the
-///   done_data of the top-level final state that ended it.
-/// Given: a with final child inner (done_data "inner") going on done.state.a to the top-level
-///   final end (done_data "outer").
-/// When: the session starts.
-/// Then: it has ended, and its output is "outer".
+/// Rule: W3C SCXML 6.4, 5.5, Appendix D (exitInterpreter, returnDoneEvent): when an invoked child
+///   ends, the parent MUST get done.invoke.<id> with the done_data of the top-level final that
+///   ended it, not of a final child of a compound state; a child that has not ended MUST send none.
+/// Given: a parent in p invoking w, whose done.invoke.w goes to got and stores the event data in
+///   result. Child 1: a, with final child inner (done_data "inner"), going on done.state.a to the
+///   top-level final end (done_data "outer"). Child 2: only a and inner.
+/// When: each parent starts.
+/// Then: with child 1 the parent is in got and result is "outer"; with child 2 it stays in p and
+///   result is null.
 /// Kind: standard
-/// Catches: output taken from the first final state entered.
+/// Catches: done data taken from the first final state entered, or a done.invoke sent by a child
+///   that has not ended.
 #[test]
-fn the_output_is_that_of_the_top_level_final_state() {
-    let s = begin(
+fn done_invoke_carries_the_done_data_of_the_top_level_final_state() {
+    let parent_of = |child: State| {
+        begin(
+            statechart()
+                .data("result", serde_json::Value::Null)
+                .child(
+                    state("p").invoke(Invoke::chart(child.build().unwrap()).id("w")).transition(
+                        on("done.invoke.w")
+                            .target("got")
+                            .run(assign("result", expr(|c| c.event().unwrap().data.clone()))),
+                    ),
+                )
+                .child(state("got")),
+        )
+    };
+    let inner = || state("a").child(final_state("inner").done_data("inner"));
+    let s = parent_of(
         statechart()
-            .child(
-                state("a").child(final_state("inner").done_data("inner")).on("done.state.a", "end"),
-            )
+            .child(inner().on("done.state.a", "end"))
             .child(final_state("end").done_data("outer")),
     );
-    assert!(!s.is_running());
-    assert_eq!(s.memory().output(), "outer");
+    assert!(s.in_state("got"));
+    assert_eq!(s.data()["result"], "outer");
+    let s = parent_of(statechart().child(inner()));
+    assert!(s.in_state("p"));
+    assert_eq!(s.data()["result"], serde_json::Value::Null);
 }
 
 /// Rule: src/machine.rs, host invocations: only done.invoke.<id> MUST finish a host invocation;

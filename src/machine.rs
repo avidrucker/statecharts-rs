@@ -277,7 +277,6 @@ impl Machine {
             cancelled: Vec::new(),
             invocations: BTreeMap::new(),
             next_id: 0,
-            output: Value::Null,
         };
         let mut run = Run::new(self, &self.chart, memory)?;
         run.start(options.data)?;
@@ -563,8 +562,9 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// Run the exit content of every active state, stop all invocations and
-    /// compute the output. The configuration is kept so callers can inspect it.
+    /// SCXML exitInterpreter: leave every active state, running its exit content and stopping its
+    /// invocations, so an ended session is in no state. An invoked child that leaves its
+    /// top-level final state sends `done.invoke` to its parent (`send_done_event`).
     fn exit_interpreter(&mut self) {
         let chart = self.chart;
         // Every state is left, so an ended session is in none (SCXML Appendix D).
@@ -574,7 +574,7 @@ impl<'a> Run<'a> {
             self.cancel_invocations(i);
             self.active.remove(&i);
             if node.kind == Kind::Final && node.parent == Some(ROOT) {
-                self.mem.output = self.done_data(i);
+                self.send_done_event(i);
             }
         }
         self.run_blocks(&chart.node(ROOT).on_exit);
@@ -1286,7 +1286,6 @@ impl<'a> Run<'a> {
             cancelled: Vec::new(),
             invocations: BTreeMap::new(),
             next_id: 0,
-            output: Value::Null,
         };
         let mut run = Run::new(self.machine, &chart, memory)?;
         run.start(match params {
@@ -1345,19 +1344,29 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// Send `done.invoke.<id>` to this session once a child has finished.
+    /// Mark a child done once it has finished. Its `done.invoke` was sent by the child itself, as
+    /// it left its top-level final state (`send_done_event`).
     fn report_if_done(&mut self, invoke_id: &str) {
         let Some(inv) = self.mem.invocations.get_mut(invoke_id) else { return };
-        let Some(child) = &inv.child else { return };
-        if inv.done || child.memory.running {
-            return;
+        if inv.child.as_ref().is_some_and(|child| !child.memory.running) {
+            inv.done = true;
         }
-        inv.done = true;
-        let event = Event::done_invoke(invoke_id, child.memory.output.clone());
+    }
+
+    /// `done.invoke.<id>` to the parent of an invoked child, with the `<donedata>` of the
+    /// top-level final state `i` that it is leaving (SCXML returnDoneEvent; fulcrologic/statecharts'
+    /// `send-done-event!`). A session with no parent sends nothing.
+    fn send_done_event(&mut self, i: usize) {
+        let (Some(parent), Some(invoke_id)) =
+            (self.mem.parent_session.clone(), self.mem.invoke_id.clone())
+        else {
+            return;
+        };
+        let event = Event::done_invoke(&invoke_id, self.done_data(i));
         self.effects.push(Effect::Send(SendRequest {
             event,
-            source: child.memory.session_id.clone(),
-            target: self.mem.session_id.clone(),
+            source: self.mem.session_id.clone(),
+            target: parent,
             delay_ms: 0,
         }));
     }

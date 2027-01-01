@@ -135,7 +135,7 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 | 3 1 2 2 `--send` | 64,899 | 259,596 | 405 to 639 s a shard with 8 shards in CI |
 | 3 2 2 3 `--send` | 154,743 (before the one-delayed-send limit) | about 4 million | not run: too large |
 
-| 2 1 2 2 `--invoke` | 6,080 | 24,320 | one machine, about 10 minutes (measured from the start and end of the run, not timed precisely) |
+| 2 1 2 2 `--invoke` | 6,080 | 24,320 | one machine, not timed |
 | 2 2 2 3 `--invoke` | 9,391 | 253,557 | 360 to 628 s a shard with 8 shards in CI |
 | 3 1 2 1 `--invoke` | 111,113 | 222,226 | 266 to 494 s a shard with 8 shards in CI |
 | 3 1 2 2 `--invoke` | 111,113 | 444,452 | not run (predicted about 18 minutes a shard from the 3 1 2 2 `--send` run, over the 15-minute budget) |

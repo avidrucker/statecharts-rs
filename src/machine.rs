@@ -275,7 +275,6 @@ impl Machine {
             data_initialized: BTreeSet::new(),
             given: BTreeSet::new(),
             cancelled: Vec::new(),
-            final_state: None,
             invocations: BTreeMap::new(),
             next_id: 0,
             output: Value::Null,
@@ -576,7 +575,6 @@ impl<'a> Run<'a> {
             self.active.remove(&i);
             if node.kind == Kind::Final && node.parent == Some(ROOT) {
                 self.mem.output = self.done_data(i);
-                self.mem.final_state = Some(node.id.clone());
             }
         }
         self.run_blocks(&chart.node(ROOT).on_exit);
@@ -1286,7 +1284,6 @@ impl<'a> Run<'a> {
             data_initialized: BTreeSet::new(),
             given: BTreeSet::new(),
             cancelled: Vec::new(),
-            final_state: None,
             invocations: BTreeMap::new(),
             next_id: 0,
             output: Value::Null,

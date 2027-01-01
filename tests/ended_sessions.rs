@@ -1,5 +1,5 @@
 //! When a session ends it leaves all its states (SCXML Appendix D, exitInterpreter), as
-//! fulcrologic/statecharts does. `final_state` names the top-level `<final>` that ended it.
+//! fulcrologic/statecharts does.
 
 use statecharts::*;
 
@@ -37,25 +37,10 @@ fn an_ended_session_is_in_no_state() {
     assert!(!s.in_state("z"));
 }
 
-/// Rule: src/memory.rs, final_state: final_state MUST be None while the session runs, and the
-///   id of the top-level <final> that ended it afterwards.
-/// Given: a session in a.
-/// When: final_state is read, go enters z, and final_state is read again.
-/// Then: None, then Some("z").
-/// Kind: project
-/// Catches: final_state not set when the configuration is emptied.
-#[test]
-fn an_ended_session_names_the_final_state_that_ended_it() {
-    let mut s = Session::start(chart()).unwrap();
-    assert_eq!(s.memory().final_state(), None);
-    s.send("go").unwrap();
-    assert_eq!(s.memory().final_state(), Some("z"));
-}
-
 /// Rule: W3C SCXML 3.7. Only a top-level <final> MUST end the session.
 /// Given: outer > a, and final inner in outer; go moves a to inner.
 /// When: go is sent.
-/// Then: the session is running and in inner, and final_state is None.
+/// Then: the session is running and in inner.
 /// Kind: standard
 /// Catches: any <final> treated as the end of the session.
 #[test]
@@ -67,22 +52,20 @@ fn a_final_inside_a_compound_state_does_not_end_the_session() {
     let mut s = Session::start(chart).unwrap();
     s.send("go").unwrap();
     assert!(s.is_running() && s.in_state("inner"));
-    assert_eq!(s.memory().final_state(), None);
 }
 
-/// Rule: src/memory.rs, final_state: a snapshot MUST keep final_state through JSON.
+/// Rule: src/memory.rs: a snapshot MUST keep an ended session ended through JSON.
 /// Given: a session that ended in z.
 /// When: its snapshot goes to JSON and back.
-/// Then: it equals the original, and the JSON contains "final_state":"z".
+/// Then: it equals the original: not running, with an empty configuration.
 /// Kind: project
-/// Catches: final_state skipped by serde.
+/// Catches: an ended session that comes back running, or with states, after JSON.
 #[test]
-fn the_final_state_survives_a_snapshot() {
+fn an_ended_session_survives_a_snapshot() {
     let mut s = Session::start(chart()).unwrap();
     s.send("go").unwrap();
     let back: Snapshot =
         serde_json::from_str(&serde_json::to_string(&s.snapshot()).unwrap()).unwrap();
     assert_eq!(back, s.snapshot());
-    let text = serde_json::to_string(&s.snapshot()).unwrap();
-    assert!(text.contains("\"final_state\":\"z\""), "{text}");
+    assert!(!s.is_running() && s.configuration().is_empty());
 }

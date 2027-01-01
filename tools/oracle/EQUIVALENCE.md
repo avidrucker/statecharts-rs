@@ -25,7 +25,10 @@ holds the queued events of its engine: after the start and after each input, it 
 at a time, earliest due first (ties in the order sent), then records the step. A step that delivers more than
 100 events counts as a difference. The Clojure harnesses use Tony's manual queue, with `util/now-ms` read from
 the harness clock; this crate's harness keeps the queue itself, from the `Send`, `Cancel` and `EndSession`
-effects of `Machine::step`; statecharts-py's uses `MemoryEventQueue` with a `ManualClock`.
+effects of `Machine::step`; statecharts-py's uses `MemoryEventQueue` with a `ManualClock`. On an `EndSession`
+effect, this crate's harness drops what `MemoryQueue::end_session` drops: events for that session, and that
+session's own delayed sends (an invoked child that is cancelled), and nothing else, so a child's `done.invoke`
+for the parent stays queued.
 
 So the comparison covers: which transitions are enabled and chosen (including conflicts, document order and
 priority), exit and entry sets and their order, the order of all executable content, history, final states
@@ -39,7 +42,7 @@ and the end of a session, eventless transitions, and internal events.
 - **Expressions.** The ports evaluate ECMAScript; the Clojure side gets functions translated from a fixed set
   of expressions (`cljs/oracle/chart.cljs`). Agreement holds for that set only.
 - **Elements the charts never contain:** `<send>` to other targets or with other delays than 100 ms, more
-  than one delayed `<send>` per chart, `<invoke>`, `<script>`,
+  than one delayed `<send>` per chart, `<invoke>` other than one inline child per chart (see `--invoke`), `<script>`,
   `<log>`, `donedata`, error events (`error.execution`, `error.communication`), late binding.
 - **What only one implementation has:** persistence (statecharts-py, this crate, statecharts-sql), the
   Fulcro integration, event loops.
@@ -73,7 +76,12 @@ triggered by `done.state.ID` for any compound or parallel state, or by the prefi
 keep the counter guard, so re-entering a final state cannot loop. With `--send`, an unguarded transition may also
 send `e1` to its own session, with `<send event="e1" id="d" delay="100ms"/>` (at most one per chart: Tony's
 library uses a send's element id as its send id, and element ids are unique) or with no delay (that transition
-gets the counter guard), or run `<cancel sendid="d"/>`; and inputs may also be `+100`. A run that passes
+gets the counter guard), or run `<cancel sendid="d"/>`; and inputs may also be `+100`. With `--invoke`, at
+most one non-final state per chart has `<invoke id="c">` with inline content, one of two children: "done"
+(`<final id="cf"/>`, which ends at once, so the parent gets `done.invoke.c`) or "ping" (a state whose on-entry
+sends `e1` to `#_parent` after 100 ms); transitions may also be triggered by `done.invoke.c` or `done.invoke`,
+and inputs may also be `+100`. Tony's `<invoke>` takes a registered chart as `:src`, not inline content, so the
+oracle registers each child under a key and the harnesses register those children next to the chart. A run that passes
 proves, for that class:
 
 > For every chart in the class and every sequence of LENGTH events, the engines agree on every step.
@@ -127,6 +135,11 @@ Sizes, and time on one 2-core machine (Tony's async engine is the slowest part, 
 | 3 1 2 2 `--send` | 64,899 | 259,596 | 405 to 639 s a shard with 8 shards in CI |
 | 3 2 2 3 `--send` | 154,743 (before the one-delayed-send limit) | about 4 million | not run: too large |
 
+| 2 1 2 2 `--invoke` | 6,080 | 24,320 | one machine, about 10 minutes (measured from the start and end of the run, not timed precisely) |
+| 2 2 2 3 `--invoke` | 9,391 | 253,557 | 360 to 628 s a shard with 8 shards in CI |
+| 3 1 2 1 `--invoke` | 111,113 | 222,226 | 266 to 494 s a shard with 8 shards in CI |
+| 3 1 2 2 `--invoke` | 111,113 | 444,452 | not run (predicted about 18 minutes a shard from the 3 1 2 2 `--send` run, over the 15-minute budget) |
+
 **Smallest bounds that test history.** Deep and shallow history differ only when the history's parent has a
 grandchild, so at least 3 states. History changes anything only when the active states are not the defaults at
 the time it records, so at least 2 transitions (one to move away from the defaults, one to leave and re-enter).
@@ -154,6 +167,11 @@ event needs a send, a cancel that runs after it, and a time step: at least 2 tra
 of the same 38,144). A difference that only Tony's queue can make is untested if it is never reached: it puts an
 event sent with no delay 1 ms before "now", where the ports put it at "now", which matters only when it is due
 at the same moment as a delayed event; no case in the runs below differs.
+
+**Smallest bounds that test invoke.** A child that is not cancelled when its state is exited shows only when
+the state is exited while the child is still running and the child then sends: the "ping" child, one
+transition that leaves or re-enters the invoking state, and a time step. 2 1 2 2 `--invoke` has these (a
+self-transition on `s1`, then `+100`): the planted bug shows in 376 of 24,320 cases in Tony's engines.
 
 **Smallest bounds that test the order of raised events.** Two raised events are handled in the order they were
 raised only if both have a transition, and something raised them both: at least 3 transitions. With 2
@@ -183,6 +201,9 @@ transitions, handling them newest first still agrees on all 20,004 cases of 2 1 
 | 2026-12-27 | 2 1 2 3 `--send` | 38,144 | statecharts-py bed0ce7, this crate (issue 22 branch), fork 3958ac6 (one machine) | all agree |
 | 2026-12-27 | 2 2 2 3 `--send` | 286,605 | statecharts-py `main`, this crate 2a15a93, fork `main` (CI run 52152479294, 8 shards) | all agree |
 | 2026-12-27 | 3 1 2 2 `--send` | 259,596 | statecharts-py `main`, this crate 2a15a93, fork `main` (CI run 52152491472, 8 shards) | all agree |
+| 2027-01-01 | 2 1 2 2 `--invoke` | 24,320 | statecharts-py `main`, this crate (issue 23 branch), fork 3958ac6 (one machine) | all agree |
+| 2027-01-01 | 2 2 2 3 `--invoke` | 253,557 | statecharts-py `main`, this crate dbc2248, fork `main` (CI run 53182963976, 8 shards) | all agree |
+| 2027-01-01 | 3 1 2 1 `--invoke` | 222,226 | statecharts-py `main`, this crate dbc2248, fork `main` (CI run 53182982686, 8 shards) | all agree |
 | 2026-12-27 | 2 2 2 3 `--done-state` | 13,184 | statecharts-py bed0ce7, this crate (issue 21 branch), fork 3958ac6 (one machine) | all agree (no done event fires) |
 | 2026-12-27 | 3 1 2 2 `--done-state` | 17,170 | statecharts-py bed0ce7, this crate (issue 21 branch), fork 3958ac6 (one machine) | all agree |
 | 2026-12-27 | 5 1 2 1 `--done-state`, shard 0/64 | 38,530 | statecharts-py bed0ce7, this crate (issue 21 branch), fork 3958ac6 (one machine) | all agree |
@@ -289,6 +310,16 @@ Sends, with the 38,144 cases of 2 1 2 3 `--send` (0 differ unplanted):
 | Clojure sync: a cancelled event still delivered (the `:cancel` content does nothing) | 702 |
 | Clojure async only: the same | 702 in each async flavor |
 | Rust: the same (no `Cancel` effect) | 702 |
+
+Invoke, with the 24,320 cases of 2 1 2 2 `--invoke` (0 differ unplanted):
+
+| Planted bug | Cases that differ |
+|---|---|
+| Clojure sync: a child not cancelled when its state is exited (`cancel-active-invocations!` removed from `exit-states!`) | 376 |
+| Clojure async only: the same | 376 in each async flavor |
+| Rust: the same (`cancel_invocations` removed from the exit loop of a microstep, `src/machine.rs`) | 2,401 |
+
+Rust's count differs from Tony's. Why is not known yet; both show that the planted bug is caught.
 
 When planting a bug in Rust by hand, restore the file so that its timestamp is newer than the planted build
 (write it, or `touch` it). Restored with its old timestamp, cargo keeps the planted build: on 2026-12-25 that made

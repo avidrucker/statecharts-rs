@@ -5,7 +5,7 @@
 #![cfg(feature = "scxml")]
 
 use serde::Deserialize;
-use statecharts::{scxml, Effect, Event, Machine, StartOptions, Step, WorkingMemory};
+use statecharts::{scxml, Effect, Machine, SendRequest, StartOptions, Step, WorkingMemory};
 
 #[derive(Deserialize)]
 struct Case {
@@ -62,11 +62,13 @@ const TIME_STEP: &str = "+100";
 
 /// Queued events, delivered by the same rule as in `tools/enumerate_differential.py`: after the start and after
 /// each input, every due event, one at a time, earliest due first, ties in the order they were sent.
+/// An `EndSession` effect drops what `MemoryQueue::end_session` drops: events for that session, and its own
+/// delayed sends (an invoked child that ends or is cancelled). Delivery stops once the parent is not running.
 #[derive(Default)]
 struct Queue {
     now: u64,
     sent: u64,
-    pending: Vec<(u64, u64, Event)>,
+    pending: Vec<(u64, u64, SendRequest)>,
 }
 
 impl Queue {
@@ -74,13 +76,15 @@ impl Queue {
         for effect in effects {
             match effect {
                 Effect::Send(r) => {
-                    self.pending.push((self.now + r.delay_ms, self.sent, r.event.clone()));
+                    self.pending.push((self.now + r.delay_ms, self.sent, r.clone()));
                     self.sent += 1;
                 }
-                Effect::Cancel { send_id, .. } => {
-                    self.pending.retain(|(_, _, e)| e.send_id.as_deref() != Some(send_id.as_str()))
-                }
-                Effect::EndSession { .. } => self.pending.clear(),
+                Effect::Cancel { send_id, .. } => self
+                    .pending
+                    .retain(|(_, _, r)| r.event.send_id.as_deref() != Some(send_id.as_str())),
+                Effect::EndSession { session } => self.pending.retain(|(_, _, r)| {
+                    r.target != *session && !(r.source == *session && r.delay_ms > 0)
+                }),
                 _ => {}
             }
         }
@@ -101,8 +105,8 @@ impl Queue {
             if !memory.is_running() {
                 return Ok(memory);
             }
-            let (_, _, event) = self.pending.remove(i);
-            let step: Step = machine.step(&memory, event).unwrap();
+            let (_, _, request) = self.pending.remove(i);
+            let step: Step = machine.step(&memory, request.event).unwrap();
             self.apply(&step.effects);
             memory = step.memory;
         }
